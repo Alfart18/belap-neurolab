@@ -1,0 +1,918 @@
+/* ==========================================================================
+   recorder.js — Adquisición real BELAP (liblsl 1.18 + Adaptadores + Multipanel)
+   SIN datos simulados · Montaje oficial Bitbrain Diadem 12ch y Versatile 32ch
+   ========================================================================== */
+(() => {
+  const { $, api, escapeHtml, switchView } = window.Studio;
+
+  // Coordenadas topográficas 10-10 sobre cabeza SVG (centro 140,142 · radio 104)
+  // Incluye posiciones exactas de Bitbrain Diadem (AF7, Fp1, Fp2, AF8, F3, F4, P3, P4, PO7, O1, O2, PO8)
+  // y Bitbrain Versatile EEG 32 canales (Fp1..O2)
+  const POS_1010 = {
+    Fp1: [110, 62],  Fpz: [140, 56],  Fp2: [170, 62],
+    AF7: [80, 76],   AF3: [112, 82],  AF4: [168, 82],  AF8: [200, 76],
+    F7:  [66, 98],   F3:  [104, 102], Fz:  [140, 100], F4:  [176, 102], F8:  [214, 98],
+    FC5: [74, 122],  FC1: [116, 122], FC2: [164, 122], FC6: [206, 122],
+    T7:  [50, 142],  C3:  [96, 142],  Cz:  [140, 142], C4:  [184, 142], T8:  [230, 142],
+    CP5: [74, 164],  CP1: [116, 164], CP2: [164, 164], CP6: [206, 164],
+    P7:  [66, 188],  P3:  [104, 184], Pz:  [140, 186], P4:  [176, 184], P8:  [214, 188],
+    PO7: [80, 208],  POz: [140, 208], PO8: [200, 208],
+    O1:  [108, 224], Oz:  [140, 228], O2:  [172, 224],
+  };
+
+  // Montaje oficial verificado Bitbrain Diadem 12 canales (REF=A1, GND/DRL=Fpz)
+  const MONTAGE_12 = ['AF7', 'Fp1', 'Fp2', 'AF8', 'F3', 'F4', 'P3', 'P4', 'PO7', 'O1', 'O2', 'PO8'];
+  // Montaje exacto Bitbrain Versatile EEG 32 canales
+  const MONTAGE_32 = [
+    'Fp1', 'Fpz', 'Fp2', 'AF3', 'AF4', 'F7', 'F3', 'Fz', 'F4', 'F8',
+    'FC5', 'FC1', 'FC2', 'FC6', 'T7', 'C3', 'Cz', 'C4', 'T8', 'CP5',
+    'CP1', 'CP2', 'CP6', 'P7', 'P3', 'Pz', 'P4', 'P8', 'POz', 'O1', 'Oz', 'O2',
+  ];
+
+  const TRACE_COLORS = [
+    '#0077b6', '#0284c7', '#0f766e', '#2563eb', '#4f46e5', '#0369a1',
+    '#1d4ed8', '#0d9488', '#334155', '#0891b2', '#b45309', '#be185d',
+  ];
+
+  let knownStreams = [];
+  let selectedUids = new Set();
+  let isRecording = false;
+  let lastRecordedFile = null;
+  let monitoredUids = new Set();
+  let activeScopeUid = null;
+  let latestMonitor = null;
+  let statusPollTimer = null;
+  let wavePollTimer = null;
+  let hwScannedOnce = false;
+
+  const scopeCanvas = $('liveScopeCanvas');
+  const sctx = scopeCanvas ? scopeCanvas.getContext('2d') : null;
+
+  function setRecStatus(msg, isErr = false) {
+    const el = $('recStatusBar');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('err', isErr);
+  }
+
+  function fmtSize(bytes) {
+    if (!bytes) return '0 KB';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function fmtTimer(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const rem = s - m * 60;
+    return `${String(m).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+  }
+
+  function actualizarPreviewBids() {
+    const slug = (v, fb) => (v || '').trim().replace(/[^A-Za-z0-9_-]+/g, '') || fb;
+    const ext = $('recCompress').checked ? '.xdfz' : '.xdf';
+    const name = `sub-${slug($('recPart').value, 'P001')}_ses-${slug($('recSes').value, 'S001')}_task-${slug($('recTask').value, 'Default')}_run-${slug($('recRun').value, '001')}${ext}`;
+    $('recPreviewName').textContent = name;
+  }
+  ['recPart', 'recSes', 'recTask', 'recRun', 'recCompress'].forEach(id => {
+    $(id).oninput = actualizarPreviewBids;
+    $(id).onchange = actualizarPreviewBids;
+  });
+
+  // ==================== TARJETAS DE ADAPTADORES BELAP ====================
+  function renderAdaptersStrip(adaptersList) {
+    const wrap = $('adapterStatusStrip');
+    if (!wrap || !Array.isArray(adaptersList)) return;
+    const stateLabel = { disconnected: 'Desconectado', ready: 'Listo (LSL)', acquiring: 'Adquiriendo', error: 'Error' };
+    const stateCls = { disconnected: '', ready: 'q-ok', acquiring: 'q-ok', error: 'q-bad' };
+    wrap.innerHTML = adaptersList.map(ad => {
+      const sdkNote = ad.adapter_id === 'bitbrain'
+        ? (ad.c_sdk_detected ? 'C SDK + LSL' : 'Vía LSL (SennsLite)')
+        : (ad.py_sdk_installed || ad.c_dll_detected ? 'Tobii SDK + TSV' : 'Puente LSL / TSV');
+      const devTxt = ad.device_count > 0
+        ? ad.devices.map(d => d.model_name || d.stream_name).join(', ')
+        : stateLabel[ad.state] || ad.state;
+      return `
+        <div class="kpi-card ${stateCls[ad.state] || ''}">
+          <span>${escapeHtml(ad.vendor)} · ${escapeHtml(sdkNote)}</span>
+          <strong style="font-size:13.5px">${escapeHtml(devTxt)}</strong>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function cargarEstadoAdaptadores() {
+    try {
+      const res = await (await api('api/adapters/status')).json();
+      renderAdaptersStrip(res.adapters || []);
+    } catch {}
+  }
+
+  // ==================== MAPA TOPOGRÁFICO OFICIAL 12CH DIADEM / 32CH VERSATILE ====================
+  function renderHeadMap() {
+    const layer = $('headElectrodesLayer');
+    if (!layer) return;
+    const profile = $('headsetProfileSel').value;
+    const chList = profile === 'bitbrain_12' ? MONTAGE_12 : MONTAGE_32;
+
+    const monitors = latestMonitor?.monitors || [];
+    const eegMon = monitors.find(m => m.modality === 'eeg') || (latestMonitor?.connected ? latestMonitor : null);
+
+    const qualityMap = new Map();
+    if (eegMon && Array.isArray(eegMon.quality)) {
+      eegMon.quality.forEach(q => {
+        const clean = String(q.label || '').replace(/^eeg_/i, '').trim().toLowerCase();
+        qualityMap.set(clean, q);
+      });
+    }
+
+    const ns = 'http://www.w3.org/2000/svg';
+    layer.replaceChildren();
+    let nOk = 0, nBad = 0, nMatched = 0;
+
+    if (profile === 'bitbrain_12') {
+      const gRef = document.createElementNS(ns, 'g');
+      const cGnd = document.createElementNS(ns, 'circle');
+      cGnd.setAttribute('cx', '140'); cGnd.setAttribute('cy', '56'); cGnd.setAttribute('r', '7.5');
+      cGnd.setAttribute('fill', '#ffffff'); cGnd.setAttribute('stroke', '#94a3b8'); cGnd.setAttribute('stroke-dasharray', '2 2');
+      const tGnd = document.createElementNS(ns, 'text');
+      tGnd.setAttribute('x', '140'); tGnd.setAttribute('y', '58.5'); tGnd.setAttribute('text-anchor', 'middle');
+      tGnd.setAttribute('font-size', '6.2'); tGnd.setAttribute('fill', '#64748b'); tGnd.textContent = 'GND';
+      gRef.append(cGnd, tGnd);
+      layer.appendChild(gRef);
+    }
+
+    chList.forEach(ch => {
+      const pt = POS_1010[ch];
+      if (!pt) return;
+      const [cx, cy] = pt;
+      const q = qualityMap.get(ch.toLowerCase());
+
+      let fill = '#f1f5f9', stroke = '#94a3b8', txtFill = '#334155', tip = `${ch}: Desconectado`;
+      if (q) {
+        nMatched++;
+        if (q.status === 'ok') {
+          nOk++; fill = '#dcfce7'; stroke = '#15803d'; txtFill = '#14532d';
+          tip = `${ch}: Señal válida (${q.rms_uv} µV RMS — no impedancia kΩ)`;
+        } else if (q.status === 'warn') {
+          fill = '#fef3c7'; stroke = '#d97706'; txtFill = '#78350f';
+          tip = `${ch}: Ruido elevado (${q.rms_uv} µV RMS)`;
+        } else if (q.status === 'bad') {
+          nBad++; fill = '#fee2e2'; stroke = '#dc2626'; txtFill = '#7f1d1d';
+          tip = `${ch}: Plano / saturado (${q.rms_uv != null ? q.rms_uv + ' µV' : 'NaN'})`;
+        } else {
+          tip = `${ch}: Esperando muestras...`;
+        }
+      }
+
+      const g = document.createElementNS(ns, 'g');
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = tip;
+      g.appendChild(title);
+
+      const r = profile === 'bitbrain_12' ? 12.2 : 9.6;
+      const circ = document.createElementNS(ns, 'circle');
+      circ.setAttribute('cx', String(cx));
+      circ.setAttribute('cy', String(cy));
+      circ.setAttribute('r', String(r));
+      circ.setAttribute('fill', fill);
+      circ.setAttribute('stroke', stroke);
+      circ.setAttribute('stroke-width', '1.6');
+
+      const txt = document.createElementNS(ns, 'text');
+      txt.setAttribute('x', String(cx));
+      txt.setAttribute('y', String(cy + 3));
+      txt.setAttribute('text-anchor', 'middle');
+      txt.setAttribute('font-size', profile === 'bitbrain_12' ? '8.3' : '7.0');
+      txt.setAttribute('font-weight', '600');
+      txt.setAttribute('fill', txtFill);
+      txt.textContent = ch;
+
+      g.appendChild(circ);
+      g.appendChild(txt);
+      layer.appendChild(g);
+    });
+
+    const badge = $('impSummaryBadge');
+    const lbl = $('monStreamLabel');
+    if (!eegMon) {
+      badge.textContent = 'Desconectado';
+      badge.className = 'badge';
+      lbl.textContent = profile === 'bitbrain_12' ? 'Diadem: REF A1 · GND Fpz' : 'Versatile 32ch · Sin stream';
+    } else {
+      lbl.textContent = `${eegMon.stream_name} · Calidad RMS µV`;
+      if (nMatched === 0) {
+        badge.textContent = 'Stream activo (sin mapeo 10-10)';
+        badge.className = 'badge primary';
+      } else if (nBad > 0) {
+        badge.textContent = `${nOk}/${nMatched} OK · ${nBad} revisar`;
+        badge.className = 'badge warn';
+      } else {
+        badge.textContent = `${nOk}/${nMatched} canales OK`;
+        badge.className = 'badge ok';
+      }
+    }
+  }
+  $('headsetProfileSel').onchange = renderHeadMap;
+
+  // ==================== MONITOR MULTIPANEL SIMULTÁNEO (HASTA 3 STREAMS) ====================
+  function renderMultiMonitorBar() {
+    const monitors = latestMonitor?.monitors || [];
+    const sumEl = $('multiMonitorSummary');
+    const selEl = $('scopeStreamSel');
+    if (!monitors.length) {
+      sumEl.hidden = true;
+      selEl.hidden = true;
+      activeScopeUid = null;
+      return;
+    }
+
+    if (!activeScopeUid || !monitors.some(m => m.stream_uid === activeScopeUid)) {
+      activeScopeUid = monitors[0].stream_uid;
+    }
+
+    selEl.hidden = monitors.length <= 1;
+    const curVal = activeScopeUid;
+    selEl.replaceChildren();
+    monitors.forEach(m => {
+      selEl.add(new Option(`${m.stream_name} (${m.channel_count} ch · ${m.live_hz} Hz)`, m.stream_uid));
+    });
+    selEl.value = curVal;
+
+    sumEl.hidden = false;
+    sumEl.replaceChildren();
+    monitors.forEach(m => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'btn-sm' + (m.stream_uid === activeScopeUid ? ' btn-primary' : '');
+      const gapTag = m.gap_count > 0 ? ` · ${m.gap_count} huecos` : '';
+      const staleTag = m.stale ? ' · SIN DATOS' : '';
+      chip.textContent = `${m.stream_name}: ${m.live_hz} Hz (${m.samples_total})${gapTag}${staleTag}`;
+      chip.onclick = () => {
+        activeScopeUid = m.stream_uid;
+        selEl.value = m.stream_uid;
+        renderMultiMonitorBar();
+        drawScope();
+      };
+      sumEl.append(chip);
+    });
+  }
+
+  $('scopeStreamSel').onchange = () => {
+    activeScopeUid = $('scopeStreamSel').value;
+    renderMultiMonitorBar();
+    drawScope();
+  };
+
+  function drawScope() {
+    if (!sctx || !scopeCanvas) return;
+    const W = scopeCanvas.width, H = scopeCanvas.height;
+    sctx.clearRect(0, 0, W, H);
+    sctx.fillStyle = '#fbfcfd';
+    sctx.fillRect(0, 0, W, H);
+
+    sctx.strokeStyle = '#eef2f6';
+    sctx.lineWidth = 1;
+    for (let x = 76; x < W; x += 60) {
+      sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, H); sctx.stroke();
+    }
+    for (let y = 0; y < H; y += 36) {
+      sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(W, y); sctx.stroke();
+    }
+
+    const monitors = latestMonitor?.monitors || [];
+    const activeMon = monitors.find(m => m.stream_uid === activeScopeUid) || monitors[0];
+
+    if (!activeMon || !activeMon.waves?.length) {
+      sctx.fillStyle = '#64748b';
+      sctx.font = '500 13.5px "Segoe UI", system-ui, sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText('Sin streams conectados. Busca streams LSL y pulsa "Monitorear" (hasta 3 equipos simultáneos).', W / 2, H / 2 - 6);
+      sctx.fillStyle = '#94a3b8';
+      sctx.font = '12px "Segoe UI", system-ui, sans-serif';
+      sctx.fillText('Bitbrain Diadem 12ch · Versatile 32ch · Bitbrain Ring 32Hz · Tobii Pro Spark (0 datos simulados)', W / 2, H / 2 + 16);
+      sctx.textAlign = 'left';
+      return;
+    }
+
+    const pageStart = activeMon.waves.length > 12 ? (Number($('scopePageSel').value) || 0) : 0;
+    const gain = Number($('scopeGainSel').value) || 1;
+    const slice = activeMon.waves.slice(pageStart, pageStart + 12);
+    if (!slice.length) {
+      sctx.fillStyle = '#64748b';
+      sctx.font = '13px "Segoe UI", system-ui, sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText(`Este stream tiene ${activeMon.waves.length} canal(es). Selecciona "Canales 1 – 12".`, W / 2, H / 2);
+      sctx.textAlign = 'left';
+      return;
+    }
+
+    const rowH = H / slice.length;
+    const leftPad = 76;
+    const plotW = W - leftPad - 12;
+
+    sctx.strokeStyle = '#e2e8f0';
+    sctx.beginPath(); sctx.moveTo(leftPad - 4, 0); sctx.lineTo(leftPad - 4, H); sctx.stroke();
+
+    slice.forEach((ch, idx) => {
+      const cy = rowH * (idx + 0.5);
+      sctx.strokeStyle = '#e2e8f0';
+      sctx.lineWidth = 0.8;
+      sctx.beginPath(); sctx.moveTo(leftPad, cy); sctx.lineTo(W - 8, cy); sctx.stroke();
+
+      sctx.fillStyle = '#334155';
+      sctx.font = '600 11px Consolas, monospace';
+      sctx.fillText(String(ch.label || `Ch${pageStart + idx + 1}`).slice(0, 9), 8, cy + 4);
+
+      const vals = ch.values || [];
+      if (vals.length < 2) return;
+
+      let mean = 0;
+      for (let i = 0; i < vals.length; i++) mean += vals[i];
+      mean /= vals.length;
+      let maxDev = 0;
+      for (let i = 0; i < vals.length; i++) {
+        const d = Math.abs(vals[i] - mean);
+        if (d > maxDev) maxDev = d;
+      }
+      const norm = Math.max(maxDev, 1e-6);
+      const amp = (rowH * 0.42) * gain;
+
+      sctx.strokeStyle = TRACE_COLORS[idx % TRACE_COLORS.length];
+      sctx.lineWidth = 1.35;
+      sctx.beginPath();
+      for (let i = 0; i < vals.length; i++) {
+        const x = leftPad + (i / (vals.length - 1)) * plotW;
+        const y = cy - Math.max(-rowH * 0.48, Math.min(rowH * 0.48, ((vals[i] - mean) / norm) * amp));
+        if (i === 0) sctx.moveTo(x, y);
+        else sctx.lineTo(x, y);
+      }
+      sctx.stroke();
+    });
+  }
+  $('scopePageSel').onchange = drawScope;
+  $('scopeGainSel').onchange = drawScope;
+
+  async function pollLiveWaves() {
+    try {
+      const data = await (await api('api/lsl/live-waves')).json();
+      latestMonitor = data;
+      monitoredUids = new Set((data.monitors || []).map(m => m.stream_uid));
+      $('stopMonitorBtn').hidden = !data.connected;
+
+      const eegMon = (data.monitors || []).find(m => m.modality === 'eeg');
+      if (eegMon) {
+        if (eegMon.channel_count === 12 && $('headsetProfileSel').value !== 'bitbrain_12') {
+          $('headsetProfileSel').value = 'bitbrain_12';
+        } else if (eegMon.channel_count >= 28 && $('headsetProfileSel').value !== 'bitbrain_32') {
+          $('headsetProfileSel').value = 'bitbrain_32';
+        }
+      }
+      renderMultiMonitorBar();
+      renderHeadMap();
+      drawScope();
+    } catch {}
+  }
+
+  async function toggleMonitorStream(uid) {
+    try {
+      if (monitoredUids.has(uid)) {
+        const res = await (await api('api/lsl/monitor/stop', 'POST', JSON.stringify({ uid }))).json();
+        latestMonitor = res;
+        monitoredUids = new Set((res.monitors || []).map(m => m.stream_uid));
+      } else {
+        setRecStatus('Conectando monitor de señal en tiempo real...');
+        const res = await (await api('api/lsl/monitor/start', 'POST', JSON.stringify({ uid, exclusive: false }))).json();
+        latestMonitor = res;
+        monitoredUids = new Set((res.monitors || []).map(m => m.stream_uid));
+        activeScopeUid = uid;
+        setRecStatus(`Monitor activo (${monitoredUids.size}/3 streams simultáneos).`);
+      }
+      $('stopMonitorBtn').hidden = !latestMonitor.connected;
+      renderStreams();
+      renderMultiMonitorBar();
+      renderHeadMap();
+      drawScope();
+    } catch (err) {
+      setRecStatus('No se pudo conectar el monitor: ' + err.message, true);
+    }
+  }
+
+  $('stopMonitorBtn').onclick = async () => {
+    try {
+      await api('api/lsl/monitor/stop', 'POST', '{}');
+      latestMonitor = { connected: false, waves: [], quality: [], monitors: [] };
+      monitoredUids.clear();
+      activeScopeUid = null;
+      $('stopMonitorBtn').hidden = true;
+      renderStreams();
+      renderMultiMonitorBar();
+      renderHeadMap();
+      drawScope();
+      setRecStatus('Monitores de señal detenidos.');
+    } catch (err) {
+      setRecStatus(err.message, true);
+    }
+  };
+
+  // ==================== AUDITORÍA DE SINCRONIZACIÓN XDF ====================
+  function mostrarAuditoriaSync(audit) {
+    const box = $('syncAuditBox');
+    if (!box || !audit) return;
+    box.hidden = false;
+    $('syncAuditFileLbl').textContent = `${audit.file_name} · ${audit.duration_s} s · Solapamiento multimodal: ${audit.overlap_pct}% (${audit.overlap_s} s)`;
+    const badge = $('syncAuditOverallBadge');
+    const lblMap = { ok: 'Integridad OK', warn: 'Revisar advertencias', bad: 'Pérdida / Desfase' };
+    badge.textContent = lblMap[audit.overall_status] || audit.overall_status;
+    badge.className = 'badge ' + (audit.overall_status === 'ok' ? 'ok' : (audit.overall_status === 'warn' ? 'warn' : 'bad'));
+
+    const warnEl = $('syncAuditWarnings');
+    if (audit.warnings?.length) {
+      warnEl.innerHTML = audit.warnings.map(w =>
+        `<div class="status-bar" style="margin:0 0 6px;border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)">${escapeHtml(w)}</div>`
+      ).join('');
+    } else {
+      warnEl.innerHTML = '<div class="muted">Sin pérdidas de muestras significativas ni advertencias temporales.</div>';
+    }
+
+    const rows = (audit.streams || []).map(s => `
+      <tr>
+        <td><strong>${escapeHtml(s.name)}</strong></td>
+        <td>${escapeHtml(s.type)}</td>
+        <td class="mono">${s.nominal_srate_hz || 'Irreg.'} / ${s.effective_srate_hz} Hz</td>
+        <td class="mono">${s.samples}</td>
+        <td class="mono">${s.gap_count} (${s.dropped_samples_est} est.)</td>
+        <td class="mono">${s.jitter_p95_ms} ms</td>
+        <td class="mono">${s.clock_offsets}</td>
+        <td><span class="badge ${s.status === 'ok' ? 'ok' : (s.status === 'warn' ? 'warn' : 'bad')}">${escapeHtml(s.status.toUpperCase())}</span></td>
+      </tr>
+    `).join('');
+    $('syncAuditTableWrap').innerHTML = `
+      <table class="data-tbl">
+        <thead><tr><th>Stream</th><th>Tipo</th><th>Hz Nom / Ef</th><th>Muestras</th><th>Huecos / Pérdidas</th><th>Jitter P95</th><th>ClockOffset</th><th>Estado</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+  }
+  $('closeSyncAuditBtn').onclick = () => { $('syncAuditBox').hidden = true; };
+
+  async function auditarGrabacion(fileName) {
+    try {
+      setRecStatus(`Auditando integridad temporal y deriva de reloj de '${fileName}'...`);
+      const aud = await (await api('api/sync/audit', 'POST', JSON.stringify({ source: 'recording', file_name: fileName }))).json();
+      mostrarAuditoriaSync(aud);
+      setRecStatus(`Auditoría completada: ${aud.file_name} (${aud.overall_status.toUpperCase()} · solapamiento ${aud.overlap_pct}%).`);
+    } catch (err) {
+      setRecStatus('Error en auditoría de sincronización: ' + err.message, true);
+    }
+  }
+  window.Studio.auditarSyncGrabacion = auditarGrabacion;
+
+  // ==================== STREAMS LSL REALES ====================
+  function renderStreams(activeStats = []) {
+    const list = $('lslStreamList');
+    if (!list) return;
+    if (!knownStreams.length) {
+      list.innerHTML = `
+        <div class="empty-state">
+          No se detectaron streams LSL activos en la red local.<br>
+          Inicia la emisión LSL desde <strong>Bitbrain SennsLite</strong> (Diadem 12ch / Versatile 32ch / Ring) o tu puente <strong>Tobii Pro Spark</strong> y pulsa <strong>Buscar streams LSL</strong>.
+        </div>
+      `;
+      return;
+    }
+
+    const statsMap = new Map(activeStats.map(s => [s.uid, s]));
+    list.replaceChildren();
+    knownStreams.forEach(st => {
+      const checked = selectedUids.has(st.uid);
+      const live = statsMap.get(st.uid);
+      const isMon = monitoredUids.has(st.uid);
+      const row = document.createElement('div');
+      row.className = 'stream-row' + (checked ? ' selected' : '');
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked;
+      cb.disabled = isRecording;
+      cb.onchange = () => {
+        if (cb.checked) selectedUids.add(st.uid);
+        else selectedUids.delete(st.uid);
+        row.classList.toggle('selected', cb.checked);
+      };
+
+      const info = document.createElement('div');
+      info.style.minWidth = '0';
+      const srTxt = st.nominal_srate ? `${st.nominal_srate} Hz` : 'Irregular';
+      const gapNote = live && live.gap_count > 0 ? ` · <span style="color:var(--danger)">${live.gap_count} huecos</span>` : '';
+      info.innerHTML = `
+        <div class="row" style="gap:6px">
+          <strong style="font-size:13px">${escapeHtml(st.name)}</strong>
+          <span class="badge primary">${escapeHtml(st.model_name || st.type || 'LSL')}</span>
+          ${isMon ? '<span class="badge ok">En monitor</span>' : ''}
+        </div>
+        <div class="muted mono" style="font-size:11.5px;margin-top:2px">
+          ${st.channel_count} ch · ${srTxt} · ${escapeHtml(st.channel_format)} · ${escapeHtml(st.hostname || 'local')}
+          ${live ? ` · <strong>${live.samples.toLocaleString()} muestras (${live.live_hz} Hz)</strong>${gapNote}` : ''}
+        </div>
+      `;
+
+      const monBtn = document.createElement('button');
+      monBtn.type = 'button';
+      monBtn.className = 'btn-sm' + (isMon ? ' btn-primary' : '');
+      monBtn.textContent = isMon ? 'Quitar monitor' : 'Monitorear';
+      monBtn.disabled = st.channel_format === 'string';
+      monBtn.onclick = () => toggleMonitorStream(st.uid);
+
+      const badge = document.createElement('span');
+      badge.className = live ? 'badge bad' : 'badge ok';
+      badge.textContent = live ? 'Grabando' : 'Disponible';
+
+      row.append(cb, info, monBtn, badge);
+      list.append(row);
+    });
+  }
+
+  function aplicarEstadoLsl(st) {
+    isRecording = !!st.recording;
+    if (Array.isArray(st.monitor_uids)) {
+      monitoredUids = new Set(st.monitor_uids);
+    }
+
+    const eng = $('lslEngineBadge');
+    if (st.liblsl_available) {
+      const maj = Math.floor((st.liblsl_version || 118) / 100);
+      const min = (st.liblsl_version || 118) % 100;
+      eng.textContent = `liblsl ${maj}.${min} activo`;
+      eng.className = 'badge ok';
+    } else {
+      eng.textContent = 'liblsl no disponible';
+      eng.className = 'badge bad';
+    }
+
+    if (Array.isArray(st.streams)) {
+      const prevIds = new Set(knownStreams.map(s => s.uid));
+      knownStreams = st.streams;
+      knownStreams.forEach(s => {
+        if (!prevIds.has(s.uid)) selectedUids.add(s.uid);
+      });
+      const currIds = new Set(knownStreams.map(s => s.uid));
+      [...selectedUids].forEach(u => { if (!currIds.has(u)) selectedUids.delete(u); });
+    }
+
+    $('recBanner').classList.toggle('is-recording', isRecording);
+    $('recStateLbl').textContent = isRecording ? 'Estado de grabación · Grabando XDF' : 'Estado de grabación · En espera';
+    $('recTimer').textContent = fmtTimer(st.elapsed_s);
+    $('recActiveFile').textContent = isRecording ? st.file_name : (lastRecordedFile || '—');
+    $('recFileSize').textContent = fmtSize(st.size_bytes);
+    $('recMarkerCount').textContent = String(st.marker_count || 0);
+
+    $('recStartBtn').hidden = isRecording;
+    $('recStopBtn').hidden = !isRecording;
+    $('railRecDot').hidden = !isRecording;
+    $('topRecPill').hidden = !isRecording;
+
+    document.querySelectorAll('.rec-quick-mk').forEach(b => { b.disabled = !isRecording; });
+    $('recCustomMarker').disabled = !isRecording;
+    $('recSendMarkerBtn').disabled = !isRecording;
+
+    const feed = $('recMarkerFeed');
+    feed.replaceChildren();
+    (st.recent_markers || []).forEach(m => {
+      const sp = document.createElement('span');
+      sp.className = 'marker-chip';
+      sp.textContent = `[${Number(m.t_rel).toFixed(1)}s] ${m.label}`;
+      feed.append(sp);
+    });
+
+    renderStreams(st.active_stats || []);
+  }
+
+  async function refrescarStreamsLsl() {
+    const btn = $('recRefreshBtn');
+    btn.disabled = true;
+    try {
+      setRecStatus('Buscando streams LSL reales y consultando adaptadores BELAP...');
+      const res = await (await api('api/lsl/refresh', 'POST', JSON.stringify({ timeout: 0.9 }))).json();
+      aplicarEstadoLsl(res.status);
+      if (res.adapters) renderAdaptersStrip(res.adapters);
+      const n = (res.streams || []).length;
+      setRecStatus(
+        n > 0
+          ? `Se detectaron ${n} stream(s) LSL reales en red.`
+          : 'Escaneo finalizado: 0 streams LSL activos. Inicia la emisión desde tus equipos y vuelve a buscar.'
+      );
+    } catch (err) {
+      setRecStatus('Error buscando streams LSL: ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function cargarGrabaciones() {
+    const list = $('recFileList');
+    try {
+      const res = await (await api('api/lsl/recordings')).json();
+      const items = res.items || [];
+      if (!items.length) {
+        list.innerHTML = '<div class="empty-state" style="padding:14px">Sin grabaciones XDF guardadas todavía.</div>';
+        return;
+      }
+      list.replaceChildren();
+      items.forEach(rec => {
+        const item = document.createElement('div');
+        item.className = 'rec-file-item';
+        item.innerHTML = `
+          <div class="row" style="justify-content:space-between">
+            <strong class="mono" style="font-size:12px;word-break:break-all">${escapeHtml(rec.file_name)}</strong>
+          </div>
+          <div class="muted mono" style="font-size:11px">${fmtSize(rec.size_bytes)} · ${escapeHtml(rec.modified)}</div>
+        `;
+        const acts = document.createElement('div');
+        acts.className = 'row';
+
+        const btnEeg = document.createElement('button');
+        btnEeg.type = 'button'; btnEeg.className = 'btn-sm btn-primary'; btnEeg.textContent = 'EEG';
+        btnEeg.onclick = () => window.Studio.analizarEegDesdeGrabacion?.(rec.file_name);
+
+        const btnRing = document.createElement('button');
+        btnRing.type = 'button'; btnRing.className = 'btn-sm'; btnRing.textContent = 'Ring';
+        btnRing.onclick = () => window.Studio.analizarRingDesdeGrabacion?.(rec.file_name);
+
+        const btnSync = document.createElement('button');
+        btnSync.type = 'button'; btnSync.className = 'btn-sm'; btnSync.textContent = 'Sync';
+        btnSync.title = 'Auditar sincronización y pérdida de muestras';
+        btnSync.onclick = () => auditarGrabacion(rec.file_name);
+
+        const btnRes = document.createElement('button');
+        btnRes.type = 'button'; btnRes.className = 'btn-sm'; btnRes.textContent = 'Resultados';
+        btnRes.onclick = async () => {
+          btnRes.disabled = true;
+          try {
+            const an = await (await api('api/lsl/analyze', 'POST', JSON.stringify({ file_name: rec.file_name }))).json();
+            await window.Studio.abrirInformeEnEstudio(an.report_id, an.data_url, an.url, an.excel, an.pdf);
+          } catch (err) {
+            setRecStatus('Error abriendo resultados: ' + err.message, true);
+          } finally { btnRes.disabled = false; }
+        };
+
+        const btnAttach = document.createElement('button');
+        btnAttach.type = 'button'; btnAttach.className = 'btn-sm'; btnAttach.textContent = 'Unir Tobii';
+        btnAttach.onclick = async () => {
+          btnAttach.disabled = true;
+          try {
+            const out = await (await api('api/lsl/attach', 'POST', JSON.stringify({
+              file_name: rec.file_name,
+              sid: window.Studio.state.activeSid || '',
+            }))).json();
+            window.Studio.state.activeSid = out.sid;
+            window.Studio.onXdfLoaded(out.summary, out.sync);
+            switchView('prep');
+          } catch (err) {
+            setRecStatus('Error adjuntando XDF: ' + err.message, true);
+          } finally { btnAttach.disabled = false; }
+        };
+
+        acts.append(btnEeg, btnRing, btnSync, btnRes, btnAttach);
+        item.append(acts);
+        list.append(item);
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="muted" style="color:var(--danger)">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  // ==================== HARDWARE REAL WINDOWS ====================
+  async function escanearHardwareLocal() {
+    const btn = $('scanHwBtn');
+    btn.disabled = true;
+    $('btAdapterBadge').textContent = 'Escaneando...';
+    $('btAdapterBadge').className = 'badge';
+    try {
+      const hw = await (await api('api/hardware/scan')).json();
+      const btBadge = $('btAdapterBadge');
+      if (hw.bluetooth_adapter && hw.bluetooth_radio_active !== false) {
+        btBadge.textContent = 'Adaptador BT activo';
+        btBadge.className = 'badge ok';
+      } else if (hw.bluetooth_adapter) {
+        btBadge.textContent = 'Adaptador BT apagado';
+        btBadge.className = 'badge warn';
+      } else {
+        btBadge.textContent = 'Sin adaptador BT';
+        btBadge.className = 'badge warn';
+      }
+
+      const procs = hw.helper_processes || {};
+      const slBadge = $('sennsliteProcBadge');
+      if (slBadge) {
+        slBadge.textContent = procs.sennslite_running
+          ? 'Bitbrain SennsLite: Activo'
+          : 'Bitbrain SennsLite: No ejecutándose';
+        slBadge.className = procs.sennslite_running ? 'badge ok' : 'badge warn';
+      }
+      const tbBadge = $('tobiiProcBadge');
+      if (tbBadge) {
+        tbBadge.textContent = procs.tobii_manager_running
+          ? 'Tobii Manager: Activo'
+          : 'Tobii Manager: No ejecutándose';
+        tbBadge.className = procs.tobii_manager_running ? 'badge ok' : 'badge';
+      }
+
+      const errEl = $('hwScanError');
+      if (errEl) {
+        if (hw.error) {
+          errEl.textContent = 'Aviso de escaneo OS: ' + hw.error;
+          errEl.hidden = false;
+        } else {
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+      }
+
+      const btList = $('btDeviceList');
+      const btDevs = hw.bluetooth_devices || [];
+      if (!btDevs.length) {
+        btList.innerHTML = '<div class="device-item"><span class="muted">No se detectaron adaptadores ni dispositivos Bluetooth activos en Windows.</span></div>';
+      } else {
+        btList.replaceChildren();
+        btDevs.forEach(d => {
+          const el = document.createElement('div');
+          el.className = 'device-item';
+          const cls = d.status === 'Conectado' || d.status === 'OK'
+            ? 'badge ok'
+            : (d.category === 'Bitbrain' || d.status === 'Emparejado' ? 'badge primary' : 'badge');
+          el.innerHTML = `
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
+            <span class="${cls}">${escapeHtml(d.category)} · ${escapeHtml(d.status)}</span>
+          `;
+          btList.append(el);
+        });
+      }
+
+      const comList = $('comPortList');
+      const ports = hw.serial_ports || [];
+      const tobiiUsb = hw.tobii_usb_devices || [];
+      comList.replaceChildren();
+      tobiiUsb.forEach(t => {
+        const el = document.createElement('div');
+        el.className = 'device-item';
+        el.innerHTML = `<span class="mono" style="font-size:12px">${escapeHtml(t.name)}</span><span class="badge primary">Tobii USB · ${escapeHtml(t.status)}</span>`;
+        comList.append(el);
+      });
+      ports.forEach(p => {
+        const el = document.createElement('div');
+        el.className = 'device-item';
+        el.innerHTML = `<span class="mono" style="font-size:12px">${escapeHtml(p.name)}</span><span class="badge ${p.status === 'OK' ? 'ok' : ''}">${escapeHtml(p.status)}</span>`;
+        comList.append(el);
+      });
+      if (!ports.length && !tobiiUsb.length) {
+        comList.innerHTML = '<div class="device-item"><span class="muted">Sin puertos COM ni dispositivos USB Tobii conectados.</span></div>';
+      }
+      hwScannedOnce = true;
+    } catch (err) {
+      $('btAdapterBadge').textContent = 'Error';
+      $('btAdapterBadge').className = 'badge bad';
+      setRecStatus('Error escaneando hardware Windows: ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('scanHwBtn').onclick = escanearHardwareLocal;
+
+  $('checkTobiiIpBtn').onclick = async () => {
+    const btn = $('checkTobiiIpBtn');
+    const host = $('tobiiIpInput').value.trim() || '192.168.75.51';
+    btn.disabled = true;
+    $('tobiiNetStatus').textContent = `Consultando http://${host}/rest/system ...`;
+    try {
+      const res = await (await api('api/hardware/tobii-check', 'POST', JSON.stringify({ host }))).json();
+      if (res.connected) {
+        $('tobiiNetStatus').innerHTML = `<span class="badge ok">Tobii Pro Glasses 3 conectado en ${escapeHtml(res.host)}</span>`;
+      } else {
+        $('tobiiNetStatus').textContent = `Sin respuesta de Tobii Pro Glasses 3 en ${host}.`;
+      }
+    } catch (err) {
+      $('tobiiNetStatus').textContent = 'Error consultando Tobii G3: ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // ==================== CONTROLES DE GRABACIÓN Y MARCADORES ====================
+  $('recRefreshBtn').onclick = refrescarStreamsLsl;
+  $('recRefreshFilesBtn').onclick = cargarGrabaciones;
+  $('recSelectAllBtn').onclick = () => { knownStreams.forEach(s => selectedUids.add(s.uid)); renderStreams(); };
+  $('recSelectNoneBtn').onclick = () => { selectedUids.clear(); renderStreams(); };
+
+  $('recStartBtn').onclick = async () => {
+    const uids = [...selectedUids];
+    if (!uids.length) {
+      return setRecStatus('Selecciona al menos un stream LSL real activo antes de iniciar la grabación.', true);
+    }
+    $('recStartBtn').disabled = true;
+    try {
+      const st = await (await api('api/lsl/start', 'POST', JSON.stringify({
+        stream_uids: uids,
+        participant: $('recPart').value.trim() || 'P001',
+        session: $('recSes').value.trim() || 'S001',
+        task: $('recTask').value.trim() || 'Default',
+        run: $('recRun').value.trim() || '001',
+        compress: $('recCompress').checked,
+      }))).json();
+      lastRecordedFile = st.file_name;
+      $('recQuickEegBtn').hidden = true;
+      $('recQuickAnalyzeBtn').hidden = true;
+      aplicarEstadoLsl(st);
+      setRecStatus(`Grabación XDF iniciada: ${st.file_name}`);
+    } catch (err) {
+      setRecStatus('No se pudo iniciar la grabación: ' + err.message, true);
+    } finally {
+      $('recStartBtn').disabled = false;
+    }
+  };
+
+  $('recStopBtn').onclick = async () => {
+    $('recStopBtn').disabled = true;
+    try {
+      const res = await (await api('api/lsl/stop', 'POST', '{}')).json();
+      lastRecordedFile = res.file_name;
+      const st = await (await api('api/lsl/status')).json();
+      aplicarEstadoLsl(st);
+      await cargarGrabaciones();
+      if (res.sync_audit) mostrarAuditoriaSync(res.sync_audit);
+      $('recQuickEegBtn').hidden = !lastRecordedFile;
+      $('recQuickAnalyzeBtn').hidden = !lastRecordedFile;
+      setRecStatus(`Grabación finalizada y registrada en SQLite: ${res.file_name} (${fmtSize(res.size_bytes)}).`);
+    } catch (err) {
+      setRecStatus('Error deteniendo grabación: ' + err.message, true);
+    } finally {
+      $('recStopBtn').disabled = false;
+    }
+  };
+
+  $('recQuickEegBtn').onclick = () => {
+    if (lastRecordedFile) window.Studio.analizarEegDesdeGrabacion?.(lastRecordedFile);
+  };
+  $('recQuickAnalyzeBtn').onclick = async () => {
+    if (!lastRecordedFile) return;
+    $('recQuickAnalyzeBtn').disabled = true;
+    try {
+      const an = await (await api('api/lsl/analyze', 'POST', JSON.stringify({ file_name: lastRecordedFile }))).json();
+      await window.Studio.abrirInformeEnEstudio(an.report_id, an.data_url, an.url, an.excel, an.pdf);
+    } catch (err) {
+      setRecStatus('Error analizando grabación: ' + err.message, true);
+    } finally { $('recQuickAnalyzeBtn').disabled = false; }
+  };
+
+  async function enviarMarcador(label) {
+    const clean = (label || '').trim();
+    if (!clean || !isRecording) return;
+    try {
+      await api('api/lsl/marker', 'POST', JSON.stringify({ label: clean }));
+      const st = await (await api('api/lsl/status')).json();
+      aplicarEstadoLsl(st);
+    } catch (err) {
+      setRecStatus('Error registrando marcador: ' + err.message, true);
+    }
+  }
+
+  document.querySelectorAll('.rec-quick-mk').forEach(btn => { btn.onclick = () => enviarMarcador(btn.dataset.mk); });
+  $('recSendMarkerBtn').onclick = () => { enviarMarcador($('recCustomMarker').value); $('recCustomMarker').value = ''; };
+  $('recCustomMarker').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('recSendMarkerBtn').click(); }
+  });
+
+  function iniciarPolling() {
+    if (!statusPollTimer) {
+      statusPollTimer = setInterval(async () => {
+        if (window.Studio.state.currentView !== 'recorder' && !isRecording) return;
+        try {
+          const st = await (await api('api/lsl/status')).json();
+          aplicarEstadoLsl(st);
+        } catch {}
+      }, 1000);
+    }
+    if (!wavePollTimer) {
+      wavePollTimer = setInterval(() => {
+        if (window.Studio.state.currentView !== 'recorder') return;
+        if (monitoredUids.size > 0) pollLiveWaves();
+      }, 220);
+    }
+  }
+
+  window.Studio.onEnterRecorder = async () => {
+    actualizarPreviewBids();
+    renderHeadMap();
+    drawScope();
+    iniciarPolling();
+    try {
+      const st = await (await api('api/lsl/status')).json();
+      aplicarEstadoLsl(st);
+    } catch {}
+    await cargarEstadoAdaptadores();
+    await cargarGrabaciones();
+    if (!hwScannedOnce) escanearHardwareLocal();
+    await pollLiveWaves();
+  };
+})();

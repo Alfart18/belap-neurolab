@@ -1,0 +1,25 @@
+* text=auto
+
+# Código fuente y web en LF
+*.py text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Lanzadores Windows en CRLF
+*.bat text eol=crlf
+*.vbs text eol=crlf
+
+# Binarios
+*.dll binary
+*.exe binary
+*.pyd binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.xlsx binary

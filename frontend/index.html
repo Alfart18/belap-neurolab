@@ -1,0 +1,1106 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroLab Desktop</title>
+  <link rel="stylesheet" href="css/neurolab.css">
+  <script src="plotly.min.js" defer></script>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- ==================== BARRA LATERAL CLÍNICA (ESTILO SENNSLAB) ==================== -->
+  <aside id="leftRail" class="sidebar">
+    <div class="brand-header">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2.1">
+          <polyline points="2 12 6 12 9 4 14 20 17 12 22 12"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <strong>NeuroLab</strong>
+        <span>EEG · Tobii G3 · LSL</span>
+      </div>
+    </div>
+
+    <nav class="nav-scroll" aria-label="Navegación principal">
+      <div class="nav-group">Adquisición</div>
+      <button type="button" class="nav-item active" data-view="recorder" id="navRecorder">
+        <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+        <span class="nav-lbl">Dispositivos y LSL</span>
+        <span class="live-indicator" id="railRecDot" hidden></span>
+      </button>
+      <button type="button" class="nav-item" data-view="experiments" id="navExperiments">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+        <span class="nav-lbl">Experimentos</span>
+      </button>
+
+      <div class="nav-group">Análisis Fisiológico</div>
+      <button type="button" class="nav-item" data-view="eeg" id="navEeg">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span class="nav-lbl">EEG · PSD · ERP</span>
+      </button>
+      <button type="button" class="nav-item" data-view="ring" id="navRing">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8 12h2l1.5-3 2 6 1.5-3h1"/></svg>
+        <span class="nav-lbl">Bitbrain Ring · EDA/BVP</span>
+      </button>
+
+      <div class="nav-group">Eye-Tracking y Fusión</div>
+      <button type="button" class="nav-item" data-view="prep" id="navPrep">
+        <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <span class="nav-lbl">Carga y Sincronización</span>
+      </button>
+      <button type="button" class="nav-item" data-view="capture" id="navCapture">
+        <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+        <span class="nav-lbl">Recorte ROI y AOIs</span>
+      </button>
+      <button type="button" class="nav-item" data-view="studio" id="navStudio" disabled>
+        <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="nav-lbl">Resultados y Mapas</span>
+      </button>
+      <button type="button" class="nav-item" data-view="batch" id="navBatch">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span class="nav-lbl">Lotes</span>
+      </button>
+
+      <div class="nav-group">Gestión BELAP</div>
+      <button type="button" class="nav-item" data-view="studies" id="navStudies">
+        <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="nav-lbl">Estudios y Participantes</span>
+      </button>
+      <button type="button" class="nav-item" id="openHistoryBtn">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span class="nav-lbl">Historial</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <button type="button" class="btn-sm" id="saveProjectBtn">Guardar proyecto</button>
+      <button type="button" class="btn-sm" id="loadProjectBtn">Abrir proyecto</button>
+      <input type="file" id="loadProjectInput" accept=".json" hidden>
+    </div>
+  </aside>
+
+  <!-- ==================== ÁREA DE TRABAJO ==================== -->
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="btn-sm btn-ghost" id="toggleRailBtn" title="Contraer o expandir menú">
+          <svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div>
+          <div class="topbar-title" id="topbarTitle">Dispositivos, Bluetooth y Grabación LSL</div>
+          <div class="topbar-subtitle" id="topbarPill">Detección real de hardware · Bitbrain 32ch / 12ch · liblsl 1.18</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="badge bad" id="topRecPill" hidden>Grabando XDF</span>
+        <span class="badge" id="lslEngineBadge">liblsl</span>
+      </div>
+    </header>
+
+    <div class="content-scroll">
+
+      <!-- ==================== MÓDULO 1: DISPOSITIVOS REALES, BLUETOOTH, 32CH/12CH Y LSL ==================== -->
+      <main id="view-recorder" class="view">
+        <div id="recBanner" class="rec-strip">
+          <div class="row" style="gap:16px">
+            <div>
+              <div class="muted" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em" id="recStateLbl">Estado de grabación · En espera</div>
+              <div class="rec-timer" id="recTimer">00:00.0</div>
+            </div>
+            <div style="border-left:1px solid var(--border);padding-left:14px">
+              <div class="muted">Archivo: <strong class="mono" style="color:var(--ink)" id="recActiveFile">—</strong></div>
+              <div class="muted">Tamaño: <strong class="mono" id="recFileSize">0 KB</strong> · Marcadores: <strong class="mono" id="recMarkerCount">0</strong></div>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" id="recStartBtn" class="btn-danger-solid">Iniciar grabación XDF</button>
+            <button type="button" id="recStopBtn" class="btn-primary" hidden>Detener y guardar</button>
+            <button type="button" id="recQuickEegBtn" hidden>Abrir en Análisis EEG</button>
+            <button type="button" id="recQuickAnalyzeBtn" class="btn-primary" hidden>Abrir en Resultados</button>
+          </div>
+        </div>
+
+        <!-- Fila superior: Estado de adaptadores BELAP -->
+        <div id="adapterStatusStrip" class="kpi-strip" style="margin-bottom:14px"></div>
+
+        <!-- Fila superior: Mapa topográfico real 32ch / 12ch + Osciloscopio multipanel -->
+        <div class="hw-grid">
+          <section class="card headmap-box">
+            <div class="card-head" style="width:100%;margin-bottom:4px">
+              <h3>Montaje EEG (10-10)</h3>
+              <select id="headsetProfileSel" style="width:auto;padding:4px 8px;font-size:12px">
+                <option value="bitbrain_12" selected>Bitbrain Diadem (12 ch)</option>
+                <option value="bitbrain_32">Bitbrain Versatile (32 ch)</option>
+              </select>
+            </div>
+            <svg id="headMapSvg" viewBox="0 0 280 270" width="265" height="255" aria-label="Mapa topográfico de electrodos">
+              <polygon points="140,12 128,32 152,32" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
+              <ellipse cx="34" cy="142" rx="9" ry="22" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
+              <ellipse cx="246" cy="142" rx="9" ry="22" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
+              <circle cx="140" cy="142" r="104" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+              <line x1="140" y1="38" x2="140" y2="246" stroke="#e2e8f0" stroke-dasharray="3 3"/>
+              <line x1="36" y1="142" x2="244" y2="142" stroke="#e2e8f0" stroke-dasharray="3 3"/>
+              <g id="headElectrodesLayer"></g>
+            </svg>
+            <div class="row" style="width:100%;justify-content:space-between">
+              <span class="badge" id="impSummaryBadge">Desconectado</span>
+              <span class="muted" id="monStreamLabel">Calidad RMS µV · Sin stream</span>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h3>Monitor Simultáneo de Señales en Tiempo Real</h3>
+                <span class="muted">Soporta hasta 3 streams simultáneos (EEG · Ring · Tobii) — 0 datos simulados</span>
+              </div>
+              <div class="row">
+                <select id="scopeStreamSel" style="width:auto;padding:4px 8px;font-size:12px" hidden></select>
+                <select id="scopePageSel" style="width:auto;padding:4px 8px;font-size:12px">
+                  <option value="0">Canales 1 – 12</option>
+                  <option value="12">Canales 13 – 24</option>
+                  <option value="24">Canales 25 – 32</option>
+                </select>
+                <select id="scopeGainSel" style="width:auto;padding:4px 8px;font-size:12px">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1x</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                </select>
+                <button type="button" class="btn-sm" id="stopMonitorBtn" hidden>Detener monitores</button>
+              </div>
+            </div>
+            <div id="multiMonitorSummary" class="row" style="margin-bottom:8px" hidden></div>
+            <canvas id="liveScopeCanvas" width="920" height="290"></canvas>
+          </section>
+        </div>
+
+        <!-- Fila inferior: Streams LSL reales + Hardware Bluetooth/Tobii + Sesión BIDS -->
+        <div class="rec-grid">
+          <div style="display:flex;flex-direction:column;gap:16px">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Streams LSL Activos en Red (liblsl 1.18)</h2>
+                  <span class="muted">Detecta streams reales de Bitbrain, Tobii, PsychoPy o LabRecorder</span>
+                </div>
+                <div class="row">
+                  <button type="button" class="btn-sm btn-primary" id="recRefreshBtn">Buscar streams LSL</button>
+                  <button type="button" class="btn-sm" id="recSelectAllBtn">Todos</button>
+                  <button type="button" class="btn-sm" id="recSelectNoneBtn">Ninguno</button>
+                </div>
+              </div>
+              <div id="lslStreamList" style="display:flex;flex-direction:column;gap:8px"></div>
+
+              <div class="marker-panel">
+                <div class="row" style="justify-content:space-between;margin-bottom:8px">
+                  <strong style="font-size:12.5px">Marcadores sincronizados (LSL Markers)</strong>
+                  <span class="muted">Activos durante una grabación</span>
+                </div>
+                <div class="row" style="margin-bottom:8px">
+                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BASELINE_START" disabled>Baseline</button>
+                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_START" disabled>Inicio Bloque</button>
+                  <button type="button" class="btn-sm rec-quick-mk" data-mk="STIM_ON" disabled>Estímulo ON</button>
+                  <button type="button" class="btn-sm rec-quick-mk" data-mk="RESPONSE" disabled>Respuesta</button>
+                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_END" disabled>Fin Bloque</button>
+                </div>
+                <div class="row">
+                  <input type="text" id="recCustomMarker" placeholder="Etiqueta de marcador personalizada y Enter..." style="flex:1" disabled>
+                  <button type="button" class="btn-sm btn-primary" id="recSendMarkerBtn" disabled>Registrar</button>
+                </div>
+                <div id="recMarkerFeed" class="marker-feed"></div>
+              </div>
+              <div id="recStatusBar" class="status-bar">En espera de equipos. Conecta tus dispositivos o inicia la emisión LSL y pulsa "Buscar streams LSL".</div>
+            </section>
+
+            <!-- Detección real de Bluetooth, puertos COM y Tobii G3 en red -->
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Detección de Hardware Local (Bluetooth · COM · Tobii G3)</h3>
+                  <span class="muted">Escaneo real del sistema operativo Windows</span>
+                </div>
+                <button type="button" class="btn-sm" id="scanHwBtn">Escanear hardware</button>
+              </div>
+              <div class="ab-grid" style="margin-bottom:10px">
+                <div>
+                  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                    <strong style="font-size:12.5px">Bluetooth del equipo</strong>
+                    <span class="badge" id="btAdapterBadge">Sin escanear</span>
+                  </div>
+                  <div id="btDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
+                </div>
+                <div>
+                  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                    <strong style="font-size:12.5px">Puertos serie (COM) y Tobii G3 LAN</strong>
+                  </div>
+                  <div id="comPortList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+                  <div class="row">
+                    <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="IP Tobii G3">
+                    <button type="button" class="btn-sm" id="checkTobiiIpBtn">Verificar Tobii G3</button>
+                  </div>
+                  <div class="muted" id="tobiiNetStatus" style="margin-top:5px"></div>
+                </div>
+              </div>
+              <div id="helperProcBar" class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                <span class="badge" id="sennsliteProcBadge">SennsLite: sin verificar</span>
+                <span class="badge" id="tobiiProcBadge">Tobii Manager: sin verificar</span>
+              </div>
+              <div id="hwScanError" class="muted" style="color:var(--danger);font-size:12px;margin-bottom:6px" hidden></div>
+              <div class="muted">
+                Nota técnica: los equipos Bitbrain (Diadem 12 ch, Versatile 32 ch y Ring 32 Hz) se conectan por Bluetooth en Windows y transmiten mediante SennsLite / puente LSL; Tobii Pro Spark (60 Hz) opera vía USB (Tobii Pro SDK / puente LSL o exportación TSV).
+              </div>
+            </section>
+
+            <!-- Auditoría de sincronización multimodal XDF -->
+            <section class="card" id="syncAuditBox" hidden>
+              <div class="card-head">
+                <div>
+                  <h3>Auditoría de Sincronización e Integridad Temporal</h3>
+                  <span class="muted" id="syncAuditFileLbl">—</span>
+                </div>
+                <div class="row">
+                  <span class="badge" id="syncAuditOverallBadge">—</span>
+                  <button type="button" class="btn-sm btn-ghost" id="closeSyncAuditBtn">Ocultar</button>
+                </div>
+              </div>
+              <div id="syncAuditWarnings" style="margin-bottom:10px"></div>
+              <div class="table-wrap" id="syncAuditTableWrap"></div>
+            </section>
+          </div>
+
+          <aside class="card">
+            <div class="card-head">
+              <h3>Configuración de Archivo (BIDS)</h3>
+              <label class="switch-row"><input type="checkbox" id="recCompress"> .xdfz</label>
+            </div>
+            <div class="param-grid" style="margin-top:0">
+              <div><label class="field-lbl">Participante (sub-)</label><input type="text" id="recPart" value="P001"></div>
+              <div><label class="field-lbl">Sesión (ses-)</label><input type="text" id="recSes" value="S001"></div>
+              <div><label class="field-lbl">Tarea (task-)</label><input type="text" id="recTask" value="Default"></div>
+              <div><label class="field-lbl">Run (run-)</label><input type="text" id="recRun" value="001"></div>
+            </div>
+            <div style="margin-top:10px;padding:8px 10px;border-radius:6px;background:var(--surface-subtle);border:1px solid var(--border)">
+              <div class="muted" style="font-size:11px">Nombre de salida</div>
+              <div class="mono" style="font-size:12px;color:var(--primary);word-break:break-all" id="recPreviewName">sub-P001_ses-S001_task-Default_run-001.xdf</div>
+            </div>
+
+            <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+              <div class="row" style="justify-content:space-between">
+                <strong style="font-size:13px">Grabaciones XDF locales</strong>
+                <button type="button" class="btn-sm" id="recRefreshFilesBtn">Actualizar</button>
+              </div>
+              <div id="recFileList" class="rec-file-list"></div>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 2: ANÁLISIS EEG (PREPROC + PSD + ERP N200/P300) ==================== -->
+      <main id="view-eeg" class="view" hidden>
+        <div class="eeg-grid">
+          <aside class="card">
+            <div class="card-head"><h3>Archivo y Parámetros EEG</h3></div>
+
+            <label class="field-lbl">Archivo XDF del laboratorio (.xdf / .xdfz)</label>
+            <div class="row" style="margin-bottom:8px">
+              <button type="button" class="btn-sm btn-primary" id="eegPickFileBtn" style="flex:1">Seleccionar archivo .xdf</button>
+              <input type="file" id="eegFileInput" accept=".xdf,.xdfz" hidden>
+            </div>
+            <div class="muted mono" id="eegSelectedFileLbl" style="margin-bottom:10px;word-break:break-all">Ningún archivo seleccionado</div>
+
+            <label class="field-lbl">O elegir grabación reciente</label>
+            <select id="eegRecSelect" style="margin-bottom:12px"><option value="">— Seleccionar —</option></select>
+
+            <div class="param-grid">
+              <div><label class="field-lbl">Pasa-altos (Hz)</label><input type="number" id="eegLFreq" value="0.1" step="0.1" min="0"></div>
+              <div><label class="field-lbl">Pasa-bajos (Hz)</label><input type="number" id="eegHFreq" value="30" step="1" min="1"></div>
+              <div><label class="field-lbl">Notch red (Hz)</label><input type="number" id="eegNotch" value="60" step="10" min="0"></div>
+              <div><label class="field-lbl">Remuestreo (Hz)</label><input type="number" id="eegResample" value="128" step="1" min="0"></div>
+              <div><label class="field-lbl">Rechazo ERP (µV)</label><input type="number" id="eegReject" value="100" step="10" min="0"></div>
+            </div>
+            <div style="margin-top:10px">
+              <label class="switch-row"><input type="checkbox" id="eegAvgRef" checked> Referencia promedio (CAR)</label>
+            </div>
+            <div style="margin-top:10px">
+              <label class="field-lbl">Patrones de eventos ERP (separados por coma, opcional)</label>
+              <input type="text" id="eegErpPatterns" placeholder="Ej. PRETEST_IMG_ANDEAN, SART_GO_DIGIT_">
+            </div>
+
+            <button type="button" id="eegRunBtn" class="btn-primary" style="width:100%;margin-top:14px;padding:9px">Ejecutar Preprocesamiento, PSD y ERP</button>
+            <a id="eegDownloadExcel" class="btn" href="#" download style="width:100%;margin-top:8px" hidden>Descargar Excel EEG (.xlsx)</a>
+            <div id="eegStatus" class="status-bar" style="margin-top:12px">Carga un archivo .xdf (Bitbrain 32 ch o 12 ch) para ejecutar el análisis.</div>
+          </aside>
+
+          <section style="min-width:0">
+            <div id="eegEmpty" class="card empty-state">
+              Selecciona un archivo <code>.xdf</code> en el panel izquierdo para ejecutar el pipeline del laboratorio:<br>
+              Limpieza de canales auxiliares · Filtro 0.1–30 Hz · Notch · Remuestreo 128 Hz · PSD Absoluto y Relativo · ERP N200/P300 · Pupilometría limpia.
+            </div>
+
+            <div id="eegResultsWrap" hidden>
+              <div id="eegKpiStrip" class="kpi-strip"></div>
+
+              <div class="studio-subtabs" id="eegSubtabs">
+                <button type="button" class="active" data-eegtab="psd">PSD (Absoluto y Relativo)</button>
+                <button type="button" data-eegtab="erp">ERP (N200 y P300)</button>
+                <button type="button" data-eegtab="signal">Señal Preprocesada</button>
+                <button type="button" data-eegtab="bands">Tabla de Bandas por Canal</button>
+                <button type="button" data-eegtab="events">Eventos y Pupila</button>
+              </div>
+
+              <div id="eeg-pane-psd" class="eeg-pane">
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head">
+                    <h3>Espectro de Potencia (PSD · 0.5 – 30 Hz)</h3>
+                    <div class="row">
+                      <select id="psdModeSel" style="width:auto;padding:4px 8px">
+                        <option value="abs" selected>Absoluto (µV²/Hz · log)</option>
+                        <option value="rel">Relativo (%)</option>
+                      </select>
+                      <select id="psdChSel" style="width:auto;padding:4px 8px"><option value="all">Todos + Promedio</option></select>
+                    </div>
+                  </div>
+                  <div id="eegPsdPlot" style="width:100%;min-height:380px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-erp" class="eeg-pane" hidden>
+                <div id="eegRoiWarning" class="status-bar" style="margin:0 0 12px;border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)" hidden></div>
+                <div class="ab-grid">
+                  <div class="card">
+                    <div class="card-head"><h3 id="erpN2Title">N200 (200–350 ms)</h3></div>
+                    <div id="eegErpN2Plot" style="width:100%;min-height:320px"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-head"><h3 id="erpP3Title">P300 (300–600 ms)</h3></div>
+                    <div id="eegErpP3Plot" style="width:100%;min-height:320px"></div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Métricas ERP por condición</h3></div>
+                  <div class="table-wrap" id="eegErpTableWrap"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-signal" class="eeg-pane" hidden>
+                <div class="card">
+                  <div class="card-head"><h3>Vista previa de señal EEG limpia (primeros 10 s)</h3></div>
+                  <div id="eegSignalPlot" style="width:100%;min-height:460px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-bands" class="eeg-pane" hidden>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head"><h3>Potencia por Banda (Delta · Theta · Alpha · Beta) y Calidad por Canal</h3></div>
+                  <div class="table-wrap" id="eegBandsTableWrap"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>PSD Comparativo por Condición / Evento (ventana 0–2 s)</h3></div>
+                  <div class="table-wrap" id="eegCondPsdWrap"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-events" class="eeg-pane" hidden>
+                <div class="ab-grid">
+                  <div class="card">
+                    <div class="card-head"><h3>Marcadores extraídos del XDF</h3></div>
+                    <div class="table-wrap" id="eegEventsTableWrap"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-head"><h3>Pupilometría limpia (±100 ms blink padding + 4 Hz)</h3></div>
+                    <div id="eegPupilPlot" style="width:100%;min-height:300px"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 2B: BITBRAIN RING (EDA · BVP · ACC 32 Hz) ==================== -->
+      <main id="view-ring" class="view" hidden>
+        <div class="eeg-grid">
+          <aside class="card">
+            <div class="card-head"><h3>Bitbrain Ring (32 SPS)</h3></div>
+            <label class="field-lbl">Archivo XDF con stream Ring (.xdf / .xdfz)</label>
+            <div class="row" style="margin-bottom:8px">
+              <button type="button" class="btn-sm btn-primary" id="ringPickFileBtn" style="flex:1">Seleccionar archivo .xdf</button>
+              <input type="file" id="ringFileInput" accept=".xdf,.xdfz" hidden>
+            </div>
+            <div class="muted mono" id="ringSelectedFileLbl" style="margin-bottom:10px;word-break:break-all">Ningún archivo seleccionado</div>
+
+            <label class="field-lbl">O elegir grabación reciente</label>
+            <select id="ringRecSelect" style="margin-bottom:12px"><option value="">— Seleccionar —</option></select>
+
+            <div class="param-grid">
+              <div><label class="field-lbl">Umbral SCR (µS)</label><input type="number" id="ringScrThresh" value="0.03" step="0.01" min="0.005"></div>
+              <div><label class="field-lbl">Umbral Mov. ACC (G)</label><input type="number" id="ringMotionThresh" value="0.25" step="0.05" min="0.05"></div>
+            </div>
+
+            <button type="button" id="ringRunBtn" class="btn-primary" style="width:100%;margin-top:14px;padding:9px">Analizar EDA · BVP · ACC</button>
+            <a id="ringDownloadExcel" class="btn" href="#" download style="width:100%;margin-top:8px" hidden>Descargar Excel Ring (.xlsx)</a>
+            <div id="ringStatus" class="status-bar" style="margin-top:12px">Carga un archivo .xdf con señal de Bitbrain Ring (EDA 0.1–100 µS, BVP 0–250 bpm, ACC ±4G a 32 Hz).</div>
+          </aside>
+
+          <section style="min-width:0">
+            <div id="ringEmpty" class="card empty-state">
+              Selecciona un archivo <code>.xdf</code> en el panel izquierdo para ejecutar el análisis dedicado de <strong>Bitbrain Ring</strong>:<br>
+              Descomposición EDA tónica (SCL) / fásica (SCR) · Picos SCR y ventana post-estímulo (1–5 s) · Pulso BVP/HR · Detección de artefactos de movimiento por acelerómetro (±4G).
+            </div>
+
+            <div id="ringResultsWrap" hidden>
+              <div id="ringKpiStrip" class="kpi-strip"></div>
+              <div id="ringHrvWarning" class="status-bar" style="margin:0 0 12px;border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)" hidden></div>
+
+              <div class="card" style="margin-bottom:14px">
+                <div class="card-head"><h3>Actividad Electrodérmica (EDA · SCL tónica y SCR fásica)</h3></div>
+                <div id="ringEdaPlot" style="width:100%;min-height:310px"></div>
+              </div>
+
+              <div class="ab-grid">
+                <div class="card">
+                  <div class="card-head"><h3>Pulso BVP / PPG y Frecuencia Cardíaca</h3></div>
+                  <div id="ringBvpPlot" style="width:100%;min-height:280px"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Acelerómetro 3 ejes (Artefactos de mano)</h3></div>
+                  <div id="ringAccPlot" style="width:100%;min-height:280px"></div>
+                </div>
+              </div>
+
+              <div class="ab-grid">
+                <div class="card">
+                  <div class="card-head"><h3>Respuestas SCR ligadas a eventos (+1 a +5 s)</h3></div>
+                  <div class="table-wrap" id="ringEventTableWrap"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Picos SCR detectados</h3></div>
+                  <div class="table-wrap" id="ringScrTableWrap"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 3: DISEÑADOR DE EXPERIMENTOS ==================== -->
+      <main id="view-experiments" class="view" hidden>
+        <div class="exp-layout">
+          <aside class="card">
+            <div class="card-head">
+              <h3>Protocolos</h3>
+              <button type="button" class="btn-sm btn-primary" id="expNewBtn">Nuevo</button>
+            </div>
+            <div id="expLibraryList" class="exp-timeline"></div>
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+              <strong style="font-size:12.5px">Ejecuciones recientes</strong>
+              <div id="expRunsList" class="rec-file-list" style="max-height:190px"></div>
+            </div>
+          </aside>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Diseño de Experimento</h2>
+                <span class="muted">Secuencia de instrucciones, línea base, estímulos y encuestas SAM</span>
+              </div>
+              <div class="row">
+                <button type="button" class="btn-sm" id="expSaveBtn">Guardar</button>
+                <button type="button" class="btn-sm btn-primary" id="expRunBtn">Ejecutar</button>
+              </div>
+            </div>
+            <div class="param-grid" style="margin-top:0;margin-bottom:10px">
+              <div><label class="field-lbl">Nombre del protocolo</label><input type="text" id="expNameInput" value="Protocolo de Estudio"></div>
+              <div><label class="field-lbl">Código de participante (sub-)</label><input type="text" id="expRunPartInput" value="P001"></div>
+            </div>
+            <div class="row" style="margin-bottom:10px">
+              <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos</label>
+              <label class="switch-row"><input type="checkbox" id="expRandomize"> Aleatorizar estímulos</label>
+            </div>
+            <div class="row" style="padding:8px 10px;border-radius:6px;background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:10px">
+              <span class="muted">Añadir bloque:</span>
+              <button type="button" class="btn-sm" data-add-blk="instrucciones">Instrucciones</button>
+              <button type="button" class="btn-sm" data-add-blk="baseline">Línea Base</button>
+              <button type="button" class="btn-sm" data-add-blk="imagen">Imagen</button>
+              <button type="button" class="btn-sm" data-add-blk="video">Video</button>
+              <button type="button" class="btn-sm" data-add-blk="estimulo_texto">Texto</button>
+              <button type="button" class="btn-sm" data-add-blk="cuestionario">Escala SAM</button>
+            </div>
+            <div id="expBlocksTimeline" class="exp-timeline"></div>
+            <div id="expStatusBar" class="status-bar" style="margin-top:12px">Selecciona un bloque para editar sus propiedades o pulsa Ejecutar.</div>
+          </section>
+
+          <aside class="card">
+            <div class="card-head">
+              <h3>Propiedades</h3>
+              <button type="button" class="btn-sm btn-danger" id="expDelBlkBtn" hidden>Eliminar</button>
+            </div>
+            <div id="expPropEmpty" class="empty-state">Selecciona un bloque de la secuencia.</div>
+            <div id="expPropForm" hidden>
+              <label class="field-lbl">Nombre</label><input type="text" id="epNombre">
+              <div class="param-grid">
+                <div><label class="field-lbl">Duración (s · 0 = manual)</label><input type="number" id="epDuracion" min="0" step="1" value="5"></div>
+                <div><label class="field-lbl">Marcador LSL</label><input type="text" id="epMarker"></div>
+              </div>
+              <div style="margin-top:8px"><label class="switch-row"><input type="checkbox" id="epAvanzarTecla" checked> Avanzar con Espacio / clic</label></div>
+              <div style="margin-top:8px"><label class="field-lbl">Título</label><input type="text" id="epTitulo"></div>
+              <div style="margin-top:8px"><label class="field-lbl">Texto</label><textarea id="epTexto"></textarea></div>
+              <div id="epMediaRow" style="margin-top:10px" hidden>
+                <label class="field-lbl">Archivo multimedia</label>
+                <div class="row">
+                  <button type="button" class="btn-sm btn-primary" id="epUploadMediaBtn">Cargar archivo</button>
+                  <input type="file" id="epMediaInput" accept="image/*,video/*" hidden>
+                  <span class="muted mono" id="epMediaName">Sin archivo</span>
+                </div>
+              </div>
+              <div id="epSurveyRow" style="margin-top:10px" hidden>
+                <label class="field-lbl">Preguntas (escala 1–9, una por línea)</label>
+                <textarea id="epSurveyLines" style="min-height:90px"></textarea>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 4: PREPARACIÓN EYE-TRACKING + XDF ==================== -->
+      <main id="view-prep" class="view" hidden>
+        <div class="prep-grid">
+          <section class="card">
+            <div class="card-head">
+              <h2>Carga de Sesión (Tobii Pro Glasses 3 + XDF)</h2>
+              <span class="muted">Carpeta de grabación Tobii G3 y/o archivo XDF</span>
+            </div>
+            <div id="dropzone" class="dropzone">
+              <strong style="font-size:15px">Arrastra aquí la carpeta de grabación Tobii G3</strong>
+              <p class="muted" style="margin:6px 0 12px">Detecta <code>gazedata</code>, <code>scenevideo.mp4</code>, <code>imudata</code>, <code>eventdata</code>, <code>recording.g3</code> y archivos <code>.xdf</code></p>
+              <div class="row" style="justify-content:center">
+                <button type="button" id="pickFolderBtn" class="btn-primary">Seleccionar carpeta</button>
+                <button type="button" id="pickFilesBtn">Elegir archivos</button>
+              </div>
+              <input id="folderInput" type="file" webkitdirectory multiple hidden>
+              <input id="multiInput" type="file" multiple hidden>
+            </div>
+
+            <div class="badges">
+              <span class="badge" id="b-gaze">gazedata</span>
+              <span class="badge" id="b-video">scenevideo.mp4</span>
+              <span class="badge" id="b-imu">imudata</span>
+              <span class="badge" id="b-events">eventdata</span>
+              <span class="badge" id="b-meta">metadatos G3</span>
+              <span class="badge" id="b-xdf">archivo .xdf</span>
+            </div>
+
+            <div class="xdf-box">
+              <div class="row" style="justify-content:space-between">
+                <div>
+                  <strong style="font-size:13px;color:var(--primary)">Fusión con archivo XDF (EEG / Biosensores LSL)</strong>
+                  <div class="muted" id="xdfSummaryText">Opcional: añade un archivo .xdf para sincronizar canales fisiológicos con los AOIs de Tobii G3.</div>
+                </div>
+                <div class="row">
+                  <button type="button" class="btn-sm" id="pickXdfBtn">Cargar .xdf</button>
+                  <input type="file" id="xdfFileInput" accept=".xdf,.xdfz" hidden>
+                  <button type="button" class="btn-sm btn-primary" id="analyzeXdfOnlyBtn" hidden>Analizar XDF</button>
+                </div>
+              </div>
+              <div id="xdfSyncRow" class="row" style="margin-top:8px;justify-content:space-between" hidden>
+                <span class="muted" id="xdfSyncDetail">—</span>
+                <div class="row">
+                  <label class="field-lbl" style="margin:0">Offset XDF (s):</label>
+                  <input type="number" id="xdfOffsetInput" value="0" step="0.01" style="width:90px">
+                </div>
+              </div>
+            </div>
+
+            <details class="expert-panel">
+              <summary>Seleccionar archivos manualmente</summary>
+              <div class="param-grid">
+                <div><label class="field-lbl">gazedata</label><input id="gaze" type="file"></div>
+                <div><label class="field-lbl">Video de escena</label><input id="videoFile" type="file" accept="video/*,.mp4"></div>
+                <div><label class="field-lbl">imudata</label><input id="imu" type="file"></div>
+                <div><label class="field-lbl">eventdata</label><input id="events" type="file"></div>
+              </div>
+            </details>
+
+            <div id="status" class="status-bar">Carga una carpeta Tobii G3 o un archivo XDF para comenzar el análisis.</div>
+          </section>
+
+          <aside class="card">
+            <div class="card-head">
+              <h3>Resumen de Datos</h3>
+              <span class="badge" id="sessionReadyBadge">Sin datos</span>
+            </div>
+            <div id="metaEmpty" class="empty-state">Sin archivos cargados.</div>
+            <div id="metaCard" hidden>
+              <div id="qualityBanner" class="quality-banner q-ok">
+                <span><span class="q-dot"></span><strong id="qualityText">Calidad de señal</strong></span>
+                <span class="mono" id="qualityPct">—</span>
+              </div>
+              <div class="meta-grid">
+                <div class="meta-tile"><small>Participante</small><strong id="m-part">—</strong></div>
+                <div class="meta-tile"><small>Frecuencia / Muestras</small><strong id="m-hz">—</strong></div>
+                <div class="meta-tile"><small>Resolución / 3D</small><strong id="m-res">—</strong></div>
+                <div class="meta-tile"><small>Parpadeos</small><strong id="m-parp">—</strong></div>
+              </div>
+            </div>
+
+            <details class="expert-panel">
+              <summary>Parámetros avanzados (I-VT, FPS, origen)</summary>
+              <div style="margin-top:8px">
+                <label class="field-lbl">Algoritmo I-VT</label>
+                <select id="ivtMode">
+                  <option value="angular" selected>Angular 3D (°/s)</option>
+                  <option value="pixeles">Plano 2D (px/s)</option>
+                </select>
+              </div>
+              <div class="param-grid">
+                <div><label class="field-lbl" id="velLabel">Velocidad máx. (°/s)</label><input id="vel" type="number" value="30" min="1" step="any"></div>
+                <div><label class="field-lbl">Duración mín. (ms)</label><input id="minimo" type="number" value="100" min="1"></div>
+                <div><label class="field-lbl">Hueco máx. (ms)</label><input id="salto" type="number" value="75" min="1"></div>
+                <div><label class="field-lbl">FPS del video</label><input id="fpsInput" type="number" value="25" min="1" max="240" step="any"></div>
+                <div><label class="field-lbl">Origen video (s)</label><input id="origen" type="number" value="0" step="any"></div>
+              </div>
+            </details>
+
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
+              <button type="button" id="goCaptureBtn" class="btn-primary" style="padding:9px">Continuar a Recorte y AOIs</button>
+              <button type="button" id="quickRun" style="padding:9px">Análisis rápido (grabación completa)</button>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 5: RECORTE ROI Y AOIs ==================== -->
+      <main id="view-capture" class="view" hidden>
+        <div class="capture-layout">
+          <section class="card">
+            <div class="card-head">
+              <div class="tabs-inline">
+                <button type="button" class="tab-pill active" id="tabVideoStage">Video y Fotogramas</button>
+                <button type="button" class="tab-pill" id="tabEditorStage">Recorte (ROI) y Áreas (AOI)</button>
+              </div>
+              <div class="row" id="videoQuickTools">
+                <label class="switch-row"><input id="toggleGaze" type="checkbox" checked> Mirada en vivo</label>
+                <button type="button" class="btn-sm" id="vZoomOut">-</button>
+                <button type="button" class="btn-sm" id="vZoomIn">+</button>
+                <button type="button" class="btn-sm" id="vZoomReset">100%</button>
+              </div>
+            </div>
+
+            <div id="videoPanel">
+              <div id="videoViewport" class="viewport">
+                <div id="videoZoomBadge" class="zoom-pill" hidden>100%</div>
+                <div id="videoStage" class="stage"><video id="movie" playsinline preload="auto"></video><canvas id="gazeOverlay"></canvas></div>
+              </div>
+              <div class="hud-bar">
+                <span>Frame: <b id="hudFrame">0 / 0</b></span>
+                <span>Tiempo: <b id="hudTime">0.000 s</b></span>
+                <span>Mirada: <b id="hudGaze">—</b></span>
+                <span>Pupila: <b id="hudPup">—</b></span>
+                <span>Z 3D: <b id="hudZ">—</b></span>
+              </div>
+              <div class="transport-bar">
+                <div class="row">
+                  <button type="button" id="playBtn" class="btn-primary btn-sm">Play</button>
+                  <button type="button" class="btn-sm" id="stepM25">-25f</button>
+                  <button type="button" class="btn-sm" id="stepM5">-5f</button>
+                  <button type="button" class="btn-sm" id="stepM1">-1f</button>
+                  <button type="button" class="btn-sm" id="stepP1">+1f</button>
+                  <button type="button" class="btn-sm" id="stepP5">+5f</button>
+                  <button type="button" class="btn-sm" id="stepP25">+25f</button>
+                </div>
+                <div class="row">
+                  <select id="playRate" style="width:auto;padding:4px 8px">
+                    <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option>
+                  </select>
+                  <button type="button" class="btn-sm" id="muteBtn">Audio</button>
+                </div>
+              </div>
+              <div style="margin-top:10px">
+                <div class="row" style="justify-content:space-between">
+                  <div class="row">
+                    <span class="muted">Eventos:</span>
+                    <label class="switch-row"><input id="fltExp" type="checkbox" checked> Exp (<span id="cntExp">0</span>)</label>
+                    <label class="switch-row"><input id="fltTtl" type="checkbox"> TTL (<span id="cntTtl">0</span>)</label>
+                    <label class="switch-row"><input id="fltSys" type="checkbox"> Sist (<span id="cntSys">0</span>)</label>
+                  </div>
+                  <button type="button" class="btn-sm" id="autoBlocks" hidden>Auto-bloques desde eventos</button>
+                </div>
+                <div id="timelineBar" class="timeline-bar"><div id="tlHead" class="tl-head" style="left:0%"></div></div>
+                <div class="row" style="justify-content:space-between;margin-top:10px">
+                  <div class="row">
+                    <button type="button" id="setStart">Marcar Inicio [I]</button>
+                    <button type="button" id="setEnd">Marcar Fin [F]</button>
+                  </div>
+                  <button type="button" id="freeze" class="btn-primary">Capturar fotograma [C]</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="editorPanel" hidden>
+              <div class="board-toolbar">
+                <div class="row">
+                  <button type="button" id="modeRoiBtn" class="btn-sm">Marco de recorte (ROI)</button>
+                  <button type="button" id="modeRectBtn" class="btn-sm tool-active">Rectángulo AOI</button>
+                  <button type="button" id="modePolyBtn" class="btn-sm">Polígono AOI</button>
+                  <button type="button" id="modePanBtn" class="btn-sm">Desplazar</button>
+                </div>
+                <div class="row">
+                  <button type="button" class="btn-sm" id="bZoomOut">-</button>
+                  <button type="button" class="btn-sm" id="bZoomIn">+</button>
+                  <button type="button" class="btn-sm" id="bZoomReset">100%</button>
+                  <button type="button" class="btn-sm" id="exportTpl">Exportar plantilla</button>
+                  <button type="button" class="btn-sm" id="importTplBtn">Importar</button>
+                  <input id="importTplInput" type="file" accept=".json" hidden>
+                </div>
+              </div>
+              <div class="row" style="justify-content:space-between;margin-bottom:8px">
+                <div class="row" style="flex:1">
+                  <input id="areaName" type="text" value="Área 1" maxlength="80" style="max-width:210px">
+                  <span class="muted mono" id="capturedFrameLbl">Sin captura</span>
+                  <span class="muted mono" id="boardCoord">px: —</span>
+                </div>
+                <div class="row">
+                  <button type="button" class="btn-sm btn-primary" id="finishPolyBtn" hidden>Cerrar polígono</button>
+                  <button type="button" class="btn-sm" id="undoArea">Deshacer</button>
+                  <button type="button" class="btn-sm btn-danger" id="clearRoiBtn">Quitar ROI</button>
+                  <button type="button" class="btn-sm btn-danger" id="clearAreas">Limpiar AOIs</button>
+                </div>
+              </div>
+              <div id="boardViewport" class="board-viewport">
+                <div id="boardZoomBadge" class="zoom-pill" hidden>100%</div>
+                <canvas id="board"></canvas>
+              </div>
+              <div class="muted" style="margin-top:6px" id="editorTip">Usa Marco de recorte (ROI) para aislar la escena útil y Rectángulo o Polígono para definir áreas AOI.</div>
+            </div>
+          </section>
+
+          <aside class="card">
+            <div class="card-head">
+              <h3 id="blockFormTitle">Bloque actual</h3>
+              <button type="button" class="btn-sm btn-ghost" id="cancelEditBlockBtn" hidden>Cancelar</button>
+            </div>
+            <label class="field-lbl">Nombre</label><input id="nombre" type="text" value="Bloque 1" maxlength="80">
+            <div class="param-grid">
+              <div><label class="field-lbl">Frame Inicio</label><input id="fStart" type="number" min="0" value="0" step="1"></div>
+              <div><label class="field-lbl">Frame Fin</label><input id="fEnd" type="number" min="0" value="0" step="1"></div>
+              <div><label class="field-lbl">Inicio (s)</label><input id="start" type="number" min="0" value="0" step="any"></div>
+              <div><label class="field-lbl">Fin (s)</label><input id="end" type="number" min="0" step="any"></div>
+            </div>
+            <div class="crop-box-card">
+              <div class="row" style="justify-content:space-between">
+                <strong style="font-size:12px;color:var(--primary)">Opciones de recorte</strong>
+                <span class="mono" style="font-size:11px;color:var(--primary)" id="roiBadge">Auto (AOIs)</span>
+              </div>
+              <label class="switch-row"><input id="cropToAoi" type="checkbox" checked> Ocultar lo externo al recorte en el mapa</label>
+              <label class="switch-row"><input id="filterMetricsToCrop" type="checkbox"> Filtrar también métricas al recorte</label>
+            </div>
+            <div style="margin-top:10px">
+              <label class="field-lbl">Áreas de interés (<span id="aoiCountLbl">0</span>)</label>
+              <div id="aoiList" class="aoi-list"></div>
+            </div>
+            <button type="button" id="add" class="btn-primary" style="width:100%;margin-top:10px">Guardar bloque</button>
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+              <strong style="font-size:12.5px">Bloques configurados (<span id="blockCountLbl">0</span>)</strong>
+              <ul id="lista" class="block-list"></ul>
+            </div>
+            <button type="button" id="run" class="btn-primary" style="width:100%;margin-top:12px;padding:9px">Ejecutar análisis</button>
+            <div id="captureStatus" class="status-bar" style="margin-top:10px" hidden></div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 6: RESULTADOS Y MAPAS (MODO ENFOQUE PURO) ==================== -->
+      <main id="view-studio" class="view-focus" hidden>
+        <aside id="studioSidebar" class="studio-sidebar">
+          <div class="studio-sb-head">
+            <h3 id="studioTitle">Informe de análisis</h3>
+            <small id="studioSubtitle">—</small>
+          </div>
+          <div class="studio-nav-list" id="studioNavList"></div>
+          <div class="studio-sb-foot">
+            <a id="stDownloadPdf" class="btn btn-primary btn-sm" href="#" download hidden>Descargar PDF</a>
+            <a id="stDownloadExcel" class="btn btn-sm" href="#" download hidden>Descargar Excel (.xlsx)</a>
+            <a id="stOpenOffline" class="btn btn-sm" href="#" target="_blank" rel="noopener">Abrir HTML offline</a>
+          </div>
+        </aside>
+
+        <section class="studio-main" id="studioMain">
+          <div class="studio-header">
+            <div class="row">
+              <button type="button" class="btn-sm" id="toggleSidebarBtn">Bloques</button>
+              <div>
+                <h2 id="activeBlockTitle">Resultados</h2>
+                <span class="muted" id="activeBlockMeta">—</span>
+              </div>
+            </div>
+            <div class="row" id="studioHeaderActions"></div>
+          </div>
+
+          <div id="studioOverviewPane" hidden></div>
+
+          <div id="studioBlockPane" hidden>
+            <div id="blockKpiStrip" class="kpi-strip"></div>
+            <nav class="studio-subtabs" id="blockSubtabs">
+              <button type="button" class="active" data-sub="heatmap">Mapa de Calor</button>
+              <button type="button" data-sub="sennsmetrics">Biometría</button>
+              <button type="button" data-sub="aoi">Áreas (AOI)</button>
+              <button type="button" data-sub="transitions">Transiciones</button>
+              <button type="button" data-sub="temporal">Series Temporales</button>
+              <button type="button" data-sub="fixations">Fijaciones</button>
+              <button type="button" data-sub="blinks">Parpadeos</button>
+              <button type="button" data-sub="quality">Calidad</button>
+            </nav>
+
+            <div id="sub-heatmap" class="sub-pane">
+              <div class="heatmap-shell">
+                <div class="heatmap-stage-wrap">
+                  <div class="heatmap-canvas-holder"><canvas id="studioHmCanvas" class="hm-canvas"></canvas></div>
+                  <div class="replay-bar">
+                    <button type="button" class="btn-sm btn-primary" id="replayPlayBtn">Reproducir ruta</button>
+                    <button type="button" class="btn-sm" id="replayResetBtn">Completo</button>
+                    <input type="range" id="replayScrub" min="0" max="1000" value="1000">
+                    <span class="mono" style="font-size:12px;min-width:90px;text-align:right" id="replayTimeLbl">Completo</span>
+                    <select id="replaySpeed" style="width:auto;padding:3px 7px;font-size:12px">
+                      <option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="hm-controls-panel">
+                  <div class="hm-ctrl-group">
+                    <h4>Visualización térmica</h4>
+                    <div class="slider-row"><span>Opacidad</span><strong class="mono" id="hmOpacityVal">75%</strong></div>
+                    <input type="range" id="hmOpacity" min="0" max="100" value="75" style="width:100%">
+                    <div class="slider-row" style="margin-top:8px"><span>Suavizado (sigma)</span><strong class="mono" id="hmSigmaVal">5.5</strong></div>
+                    <input type="range" id="hmSigma" min="15" max="140" value="55" style="width:100%">
+                    <label class="field-lbl" style="margin-top:8px">Paleta</label>
+                    <select id="hmPalette">
+                      <option value="thermal" selected>Térmica clásica</option>
+                      <option value="inferno">Inferno</option>
+                      <option value="turbo">Turbo</option>
+                      <option value="gray">Escala de grises</option>
+                    </select>
+                  </div>
+                  <div class="hm-ctrl-group">
+                    <h4>Capas</h4>
+                    <div class="layer-checks">
+                      <label class="switch-row"><input type="checkbox" id="lyrHeat" checked> Mapa de calor</label>
+                      <label class="switch-row"><input type="checkbox" id="lyrPath" checked> Ruta visual</label>
+                      <label class="switch-row"><input type="checkbox" id="lyrFix" checked> Fijaciones</label>
+                      <label class="switch-row"><input type="checkbox" id="lyrNums" checked> Numeración</label>
+                      <label class="switch-row"><input type="checkbox" id="lyrAoi" checked> Contornos AOI</label>
+                      <label class="switch-row"><input type="checkbox" id="lyrLabels" checked> Etiquetas AOI</label>
+                    </div>
+                  </div>
+                  <div class="hm-ctrl-group">
+                    <h4>Exportar</h4>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                      <button type="button" class="btn-sm btn-primary" id="exportCanvasPngBtn">Guardar vista (PNG)</button>
+                      <a class="btn btn-sm" id="downloadServerPngBtn" href="#" download>PNG alta resolución</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="sub-sennsmetrics" class="sub-pane" hidden>
+              <div class="row" style="justify-content:space-between;margin-bottom:10px">
+                <span class="muted">Métricas fisiológicas objetivas e índices exploratorios multimodales</span>
+                <span class="badge primary" id="smSourcesBadge">Fuentes: —</span>
+              </div>
+              <div id="smScientificNotice" class="status-bar" style="margin:0 0 12px;border-left-color:var(--warn);background:var(--warn-bg);color:var(--warn)"></div>
+              <div class="card" style="margin-bottom:14px">
+                <div class="card-head"><h3>Métricas Fisiológicas Objetivas (Unidades reales)</h3></div>
+                <div class="table-wrap" id="smObjTableWrap"></div>
+              </div>
+              <div id="smGaugeGrid" class="biometric-grid"></div>
+              <div class="ab-grid">
+                <div class="card"><div class="card-head"><h3>Plano Exploratorio Valencia × Activación</h3></div><div id="smCircumplexPlot" style="width:100%;min-height:320px"></div></div>
+                <div class="card"><div class="card-head"><h3>Evolución temporal (Índices exploratorios)</h3></div><div id="smTemporalPlot" style="width:100%;min-height:320px"></div></div>
+              </div>
+              <div class="card"><div class="card-head"><h3>Resumen por Área de Interés (AOI)</h3></div><div class="table-wrap" id="smAoiTableWrap"></div></div>
+            </div>
+
+            <div id="sub-aoi" class="sub-pane" hidden>
+              <div class="card" style="margin-bottom:14px"><div id="aoiBarPlot" style="width:100%;min-height:280px"></div></div>
+              <div class="table-wrap" id="aoiTableWrap"></div>
+            </div>
+            <div id="sub-transitions" class="sub-pane" hidden>
+              <div class="card"><div class="card-head"><h3>Matriz de transiciones</h3></div><div id="transPlot" style="width:100%;min-height:300px;margin-bottom:12px"></div><div class="table-wrap" id="transTableWrap"></div></div>
+            </div>
+            <div id="sub-temporal" class="sub-pane" hidden>
+              <div class="card"><div class="card-head"><h3>Series temporales sincronizadas</h3><span class="muted" id="temporalHint">Haz clic en un instante para resaltar la fijación correspondiente.</span></div><div id="temporalPlot" style="width:100%;min-height:580px"></div></div>
+            </div>
+            <div id="sub-fixations" class="sub-pane" hidden>
+              <div class="card"><div class="card-head"><h3>Fijaciones oculares</h3></div><div class="table-wrap" id="fixTableWrap"></div></div>
+            </div>
+            <div id="sub-blinks" class="sub-pane" hidden>
+              <div class="card" style="margin-bottom:14px"><div class="card-head"><h3>Resumen de parpadeos</h3></div><div class="table-wrap" id="blinkSummaryWrap"></div></div>
+              <div class="card"><div class="card-head"><h3>Detalle de parpadeos</h3></div><div class="table-wrap" id="blinkTableWrap"></div></div>
+            </div>
+            <div id="sub-quality" class="sub-pane" hidden>
+              <div class="ab-grid">
+                <div class="card"><div class="card-head"><h3>Indicadores de calidad</h3></div><div class="table-wrap" id="qualityTableWrap"></div></div>
+                <div class="card"><div class="card-head"><h3>Eventos registrados</h3></div><div class="table-wrap" id="eventsTableWrap"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="studioComparePane" hidden>
+            <div class="card" style="margin-bottom:14px">
+              <div class="row" style="justify-content:space-between">
+                <div class="row">
+                  <label class="field-lbl" style="margin:0">Bloque A:</label><select id="cmpSelectA" style="width:230px"></select>
+                  <label class="field-lbl" style="margin:0 0 0 10px">Bloque B:</label><select id="cmpSelectB" style="width:230px"></select>
+                </div>
+                <div class="row">
+                  <label class="switch-row"><input type="checkbox" id="cmpLyrHeat" checked> Calor</label>
+                  <label class="switch-row"><input type="checkbox" id="cmpLyrPath" checked> Ruta</label>
+                  <label class="switch-row"><input type="checkbox" id="cmpLyrAoi" checked> AOIs</label>
+                  <select id="cmpPalette" style="width:auto;padding:4px 8px"><option value="thermal">Térmica</option><option value="inferno">Inferno</option><option value="turbo">Turbo</option></select>
+                </div>
+              </div>
+            </div>
+            <div class="ab-grid">
+              <div class="heatmap-stage-wrap"><div class="row" style="width:100%;justify-content:space-between;margin-bottom:6px"><strong id="cmpTitleA">A</strong><span class="muted mono" id="cmpMetaA">—</span></div><div class="heatmap-canvas-holder"><canvas id="cmpCanvasA" class="hm-canvas"></canvas></div></div>
+              <div class="heatmap-stage-wrap"><div class="row" style="width:100%;justify-content:space-between;margin-bottom:6px"><strong id="cmpTitleB">B</strong><span class="muted mono" id="cmpMetaB">—</span></div><div class="heatmap-canvas-holder"><canvas id="cmpCanvasB" class="hm-canvas"></canvas></div></div>
+            </div>
+            <div class="card" style="margin-bottom:14px"><div class="card-head"><h3>Comparativa de métricas (B − A)</h3></div><div class="table-wrap" id="cmpMetricsWrap"></div></div>
+            <div class="card"><div class="card-head"><h3>Comparativa por AOI</h3></div><div class="table-wrap" id="cmpAoiWrap"></div></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- ==================== MÓDULO 7: LOTES ==================== -->
+      <main id="view-batch" class="view" hidden>
+        <div class="card" style="max-width:1140px;margin:0 auto">
+          <div class="card-head"><h2>Procesamiento por lotes</h2><span class="muted">Múltiples carpetas de participantes Tobii G3</span></div>
+          <div class="row" style="margin-bottom:12px">
+            <button type="button" id="pickBatchDir" class="btn-primary">Seleccionar carpeta madre</button>
+            <input id="batchDirInput" type="file" webkitdirectory multiple hidden>
+            <button type="button" id="pickBatchTpl">Plantilla AOI / ROI (.json)</button>
+            <input id="batchTplInput" type="file" accept=".json" hidden>
+            <span id="batchTplInfo" class="badge">Sin plantilla</span>
+          </div>
+          <div class="row" style="margin-bottom:12px">
+            <label class="switch-row"><input id="batchUseEvents" type="checkbox" checked> Auto-dividir por eventos</label>
+            <label class="switch-row"><input id="batchIncludeTtl" type="checkbox"> Incluir TTL</label>
+            <label class="switch-row"><input id="batchCropToAoi" type="checkbox" checked> Ocultar externo al recorte</label>
+            <label class="switch-row"><input id="batchFilterCrop" type="checkbox"> Filtrar métricas al recorte</label>
+          </div>
+          <div id="batchSummary" hidden>
+            <div class="row" style="justify-content:space-between">
+              <strong id="batchCount">0 sesiones</strong>
+              <button type="button" id="runBatchBtn" class="btn-primary">Ejecutar lote</button>
+            </div>
+            <div class="progress-track"><div id="batchProgress" class="progress-fill"></div></div>
+            <div id="batchStatus" class="status-bar">Listo.</div>
+            <div class="table-wrap" style="margin-top:10px">
+              <table class="data-tbl"><thead><tr><th>#</th><th>Sesión</th><th>Archivos</th><th>Estado</th></tr></thead><tbody id="batchRows"></tbody></table>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ==================== MÓDULO 8: ESTUDIOS, PARTICIPANTES Y SESIONES (SQLITE BELAP) ==================== -->
+      <main id="view-studies" class="view" hidden>
+        <div class="ab-grid">
+          <section class="card">
+            <div class="card-head">
+              <h3>Estudios de Investigación BELAP</h3>
+              <button type="button" class="btn-sm" id="resRefreshBtn">Actualizar</button>
+            </div>
+            <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+              <div><label class="field-lbl">Código</label><input type="text" id="stCodeIn" placeholder="BELAP-02"></div>
+              <div><label class="field-lbl">Título</label><input type="text" id="stTitleIn" placeholder="Estudio Neuromarketing"></div>
+            </div>
+            <div class="row" style="margin-bottom:10px">
+              <input type="text" id="stDescIn" placeholder="Descripción breve del estudio..." style="flex:1">
+              <button type="button" class="btn-sm btn-primary" id="stCreateBtn">Crear estudio</button>
+            </div>
+            <div class="table-wrap" id="studiesTableWrap"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h3>Registro de Participantes (Código Anónimo)</h3>
+            </div>
+            <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+              <div><label class="field-lbl">Estudio</label><select id="ptStudySel"></select></div>
+              <div><label class="field-lbl">Código (ej. P001)</label><input type="text" id="ptCodeIn" placeholder="P001"></div>
+              <div><label class="field-lbl">Edad</label><input type="number" id="ptAgeIn" min="10" max="100" placeholder="22"></div>
+              <div><label class="field-lbl">Sexo</label><select id="ptSexIn"><option value="">No especificado</option><option value="F">Femenino</option><option value="M">Masculino</option><option value="O">Otro</option></select></div>
+            </div>
+            <div class="row" style="margin-bottom:10px">
+              <select id="ptHandIn" style="width:150px"><option value="">Lateralidad</option><option value="Diestro">Diestro</option><option value="Zurdo">Zurdo</option><option value="Ambidiestro">Ambidiestro</option></select>
+              <input type="text" id="ptNotesIn" placeholder="Notas de calibración / observaciones..." style="flex:1">
+              <button type="button" class="btn-sm btn-primary" id="ptCreateBtn">Registrar</button>
+            </div>
+            <div class="table-wrap" id="participantsTableWrap"></div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h3>Sesiones Multimodales Registradas</h3>
+              <span class="muted">Vinculación automática de grabaciones XDF, equipos y estado de sincronización</span>
+            </div>
+            <a class="btn btn-sm btn-primary" id="exportResearchCsvBtn" href="api/research/export.csv" download="sesiones_belap.csv">Exportar CSV (R / SPSS / JASP)</a>
+          </div>
+          <div id="resStatusBar" class="status-bar" style="margin-top:0;margin-bottom:10px">Base de datos local SQLite activa.</div>
+          <div class="table-wrap" id="sessionsTableWrap"></div>
+        </section>
+      </main>
+
+    </div>
+  </div>
+</div>
+
+<!-- Reproductor de estímulos a pantalla completa -->
+<div id="expPlayerOverlay" class="player-overlay" hidden>
+  <div class="player-hud">
+    <div class="row">
+      <strong id="plExpTitle">Experimento</strong>
+      <span class="badge primary" id="plStepBadge">1 / 1</span>
+      <span class="badge bad" id="plRecBadge" hidden>Grabando XDF</span>
+    </div>
+    <div class="row">
+      <span class="mono" id="plCountdown" style="color:var(--primary)"></span>
+      <button type="button" class="btn-sm btn-danger" id="plAbortBtn">Finalizar (Esc)</button>
+    </div>
+  </div>
+  <div id="plStage" class="player-stage"></div>
+</div>
+
+<!-- Drawer Historial -->
+<div id="historyDrawerBackdrop" class="drawer-backdrop" hidden>
+  <aside class="drawer">
+    <div class="drawer-head">
+      <h3>Historial de informes</h3>
+      <div class="row">
+        <button type="button" class="btn-sm" id="refreshHistoryBtn">Actualizar</button>
+        <button type="button" class="btn-sm btn-ghost" id="closeHistoryBtn">Cerrar</button>
+      </div>
+    </div>
+    <div id="historyList" class="drawer-body"><p class="muted">Cargando...</p></div>
+  </aside>
+</div>
+
+<div id="hmTooltip" class="hm-tooltip" hidden></div>
+
+<script src="js/app.js"></script>
+<script src="js/recorder.js"></script>
+<script src="js/eeg_module.js"></script>
+<script src="js/ring_module.js"></script>
+<script src="js/studies_module.js"></script>
+<script src="js/experiments.js"></script>
+<script src="js/video_editor.js"></script>
+<script src="js/heatmap_canvas.js"></script>
+<script src="js/studio_report.js"></script>
+<script src="js/batch.js"></script>
+</body>
+</html>
