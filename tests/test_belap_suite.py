@@ -285,6 +285,15 @@ class TestBelapIntegration(unittest.TestCase):
             try:
                 code, _ = _http_req(base_url)
                 self.assertEqual(code, 200)
+                code_ico, _ = _http_req(base_url + "favicon.svg")
+                self.assertEqual(code_ico, 200)
+                _, raw_ping = _http_req(base_url + "api/client/ping", "POST", "")
+                self.assertTrue(json.loads(raw_ping)["ok"])
+                self.assertTrue(srv.client_seen)
+                self.assertFalse(srv.client_closed)
+                _, raw_bye = _http_req(base_url + "api/client/bye", "POST", "")
+                self.assertTrue(json.loads(raw_bye)["ok"])
+                self.assertTrue(srv.client_closed)
                 _, sid_b = _http_req(base_url + "sesion", "POST", "")
                 sid = sid_b.decode("utf-8").strip()
                 tsv_lines = [

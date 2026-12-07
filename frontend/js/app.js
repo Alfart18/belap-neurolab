@@ -57,6 +57,20 @@ async function api(path, method = 'GET', body = null) {
 }
 window.Studio.api = api;
 
+// Keep-alive heartbeat so the local desktop backend never exits prematurely on browser handoff
+(() => {
+  const ping = () => fetch('api/client/ping', { method: 'POST', keepalive: true }).catch(() => {});
+  ping();
+  setInterval(ping, 2500);
+  const bye = () => {
+    try {
+      if (navigator.sendBeacon) navigator.sendBeacon('api/client/bye', '{}');
+    } catch {}
+  };
+  window.addEventListener('pagehide', bye);
+  window.addEventListener('beforeunload', bye);
+})();
+
 // ==================== NAVEGACIÓN PRINCIPAL ====================
 const ALL_VIEWS = ['recorder', 'experiments', 'eeg', 'ring', 'prep', 'capture', 'studio', 'batch', 'studies'];
 const VIEW_TITLES = {

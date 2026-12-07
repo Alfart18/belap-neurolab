@@ -12,6 +12,7 @@ import secrets
 import shutil
 import tempfile
 from threading import Lock, Thread
+import time
 from urllib.parse import unquote, urlsplit
 import webbrowser
 
@@ -151,7 +152,13 @@ def iniciar_servidor(
                 return self.respuesta("Acceso no autorizado.", codigo=404)
 
             if p == [""] or p == []:
+                self.server.client_seen = True
+                self.server.client_closed = False
+                self.server.last_client_ping = time.monotonic()
                 return self.servir_archivo(frontend_dir / "index.html")
+
+            if p == ["favicon.svg"]:
+                return self.servir_archivo(frontend_dir / "favicon.svg")
 
             if p == ["plotly.min.js"]:
                 return self.respuesta(get_plotly_bytes(), "application/javascript; charset=utf-8")
@@ -242,6 +249,17 @@ def iniciar_servidor(
                 sid = secrets.token_hex(16)
                 (base / sid).mkdir()
                 return self.respuesta(sid)
+
+            # ---- Heartbeat de ciclo de vida de ventana cliente ----
+            if p == ["api", "client", "ping"] and self.command == "POST":
+                self.server.client_seen = True
+                self.server.client_closed = False
+                self.server.last_client_ping = time.monotonic()
+                return self.json_resp({"ok": True})
+
+            if p == ["api", "client", "bye"] and self.command == "POST":
+                self.server.client_closed = True
+                return self.json_resp({"ok": True})
 
             # ---- Hardware Tobii G3 en red ----
             if p == ["api", "hardware", "tobii-check"] and self.command == "POST":
@@ -682,6 +700,9 @@ def iniciar_servidor(
     servidor = ThreadingHTTPServer(("127.0.0.1", puerto), NeuroLabHandler)
     servidor.sesiones = sesiones
     servidor.recorder = recorder
+    servidor.client_seen = False
+    servidor.client_closed = False
+    servidor.last_client_ping = 0.0
     Thread(target=servidor.serve_forever, daemon=True).start()
     prefijo = f"/{token}/" if token else "/"
     url = f"http://127.0.0.1:{servidor.server_port}{prefijo}"

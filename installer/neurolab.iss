@@ -1,6 +1,6 @@
 ; BELAP NeuroLab Desktop — Official Windows Installer (Inno Setup 6)
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "2.1.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\stage\BELAP-NeuroLab"
