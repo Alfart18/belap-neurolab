@@ -27,14 +27,22 @@
 
     <nav class="nav-scroll" aria-label="Navegación principal">
       <div class="nav-group">Adquisición</div>
-      <button type="button" class="nav-item active" data-view="recorder" id="navRecorder">
-        <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
-        <span class="nav-lbl">Dispositivos y LSL</span>
+      <button type="button" class="nav-item active" data-view="devices" id="navDevices">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/><path d="M8 15h8"/></svg>
+        <span class="nav-lbl">1. Dispositivos y Estudio</span>
+      </button>
+      <button type="button" class="nav-item" data-view="checking" id="navChecking">
+        <svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span class="nav-lbl">2. Verificación Sensores</span>
+      </button>
+      <button type="button" class="nav-item" data-view="recorder" id="navRecorder">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+        <span class="nav-lbl">3. Grabación y Datos</span>
         <span class="live-indicator" id="railRecDot" hidden></span>
       </button>
       <button type="button" class="nav-item" data-view="experiments" id="navExperiments">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
-        <span class="nav-lbl">Experimentos</span>
+        <span class="nav-lbl">4. Experimentos</span>
       </button>
 
       <div class="nav-group">Análisis Fisiológico</div>
@@ -74,6 +82,10 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         <span class="nav-lbl">Historial</span>
       </button>
+      <button type="button" class="nav-item" data-view="settings" id="navSettings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        <span class="nav-lbl">Configuración</span>
+      </button>
     </nav>
 
     <div class="sidebar-foot">
@@ -103,8 +115,219 @@
 
     <div class="content-scroll">
 
-      <!-- ==================== MÓDULO 1: DISPOSITIVOS REALES, BLUETOOTH, 32CH/12CH Y LSL ==================== -->
-      <main id="view-recorder" class="view">
+      <!-- ==================== VISTA 1A: DISPOSITIVOS Y ESTUDIO (LIMPIA, SIN MEZCLA) ==================== -->
+      <main id="view-devices" class="view">
+        <div id="adapterStatusStrip" class="kpi-strip" style="margin-bottom:14px"></div>
+
+        <section class="card" id="halDeviceSection" style="margin-bottom:14px">
+          <div class="card-head">
+            <div>
+              <h2>Dispositivos Biométricos Configurados</h2>
+              <span class="muted">Añade y empareja tus equipos Bitbrain (15 modelos) o plugins Tobii Pro antes de verificar señal</span>
+            </div>
+            <div class="row" style="flex-wrap:wrap">
+              <button type="button" class="btn-sm btn-primary" id="halAddDevBtn">+ Añadir dispositivo</button>
+              <button type="button" class="btn-sm" id="halOpenBtBtn">Emparejar Bluetooth</button>
+              <button type="button" class="btn-sm" id="halPcCheckBtn">Verificar PC</button>
+              <button type="button" class="btn-sm" id="halSettingsToggleBtn">Ajustes red / teclas</button>
+            </div>
+          </div>
+
+          <div id="halPcCheckMsg" class="status-bar" style="margin:0 0 12px" hidden></div>
+
+          <div class="ab-grid" style="margin-bottom:0">
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Equipos de esta sesión</strong>
+                <span class="muted" id="halDevCountLbl">0 equipos</span>
+              </div>
+              <div id="halDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
+            </div>
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Modo Simulador de Pruebas (sin hardware físico)</strong>
+                <span class="badge" id="halSimBadge">Apagado</span>
+              </div>
+              <div class="row" style="margin-bottom:8px">
+                <select id="halSimProfileSel" style="flex:1"></select>
+                <button type="button" class="btn-sm" id="halSimStartBtn">Iniciar simulador</button>
+                <button type="button" class="btn-sm btn-danger" id="halSimStopBtn" hidden>Detener</button>
+              </div>
+              <div id="halSimControls" style="font-size:12px" hidden>
+                <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px">
+                  <span class="muted">Simular impedancia canal 1:</span>
+                  <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
+                  <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
+                  <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
+                  <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
+                </div>
+                <div class="muted" id="halSimStatusTxt"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Hardware local Windows (Bluetooth · COM · Tobii G3 LAN) -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h3>Hardware Detectado en Windows (Bluetooth · COM · Tobii G3)</h3>
+              <span class="muted">Escaneo real del sistema operativo y procesos puente</span>
+            </div>
+            <button type="button" class="btn-sm" id="scanHwBtn">Escanear hardware</button>
+          </div>
+          <div class="ab-grid" style="margin-bottom:10px">
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Bluetooth del equipo</strong>
+                <span class="badge" id="btAdapterBadge">Sin escanear</span>
+              </div>
+              <div id="btDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
+            </div>
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Puertos serie (COM) y Tobii G3 LAN</strong>
+              </div>
+              <div id="comPortList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+              <div class="row">
+                <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="IP Tobii G3">
+                <button type="button" class="btn-sm" id="checkTobiiIpBtn">Verificar Tobii G3</button>
+              </div>
+              <div class="muted" id="tobiiNetStatus" style="margin-top:5px"></div>
+            </div>
+          </div>
+          <div id="helperProcBar" class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <span class="badge" id="sennsliteProcBadge">SennsLite: sin verificar</span>
+            <span class="badge" id="tobiiProcBadge">Tobii Manager: sin verificar</span>
+          </div>
+          <div id="hwScanError" class="muted" style="color:var(--danger);font-size:12px" hidden></div>
+        </section>
+
+        <div class="senns-footer-bar">
+          <span class="muted">Paso 1 de 3 · Configura o enciende tus equipos y continúa a la verificación de señal</span>
+          <button type="button" class="btn-primary" id="goCheckingBtn" style="padding:8px 18px">Siguiente: Verificar Sensores →</button>
+        </div>
+      </main>
+
+      <!-- ==================== VISTA 1B: VERIFICACIÓN DE SENSORES (ESTILO SENNSLITE) ==================== -->
+      <main id="view-checking" class="view" hidden>
+        <div class="senns-legend-bar">
+          <div class="senns-legend-title">
+            Verifica las señales de cada equipo y ajusta los electrodos<br>
+            para obtener una calidad óptima antes de grabar
+          </div>
+          <div class="senns-legend-items">
+            <span><span class="senns-dot" style="background:#10b981"></span>Muy buena</span>
+            <span><span class="senns-dot" style="background:#f59e0b"></span>Aceptable</span>
+            <span><span class="senns-dot" style="background:#ef4444"></span>Mala</span>
+            <span><span class="senns-dot" style="background:#1e293b"></span>Saturada</span>
+            <span><span class="senns-dot" style="background:#94a3b8"></span>Sin medición</span>
+          </div>
+        </div>
+
+        <div class="senns-check-grid">
+          <!-- Panel izquierdo estilo SennsLite: Dispositivos seleccionados / streams activos -->
+          <aside class="senns-dev-sidebar">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px">
+              <h3>Dispositivos activos</h3>
+              <button type="button" class="btn-sm btn-primary" id="chkRefreshBtn">Buscar LSL</button>
+            </div>
+            <div id="chkDeviceList" style="display:flex;flex-direction:column;gap:6px;flex:1">
+              <div class="muted" style="font-size:12px;padding:8px 2px">Pulsa "Buscar LSL" para detectar streams activos.</div>
+            </div>
+            <button type="button" class="btn-sm" id="stopMonitorBtn" style="width:100%" hidden>Detener monitores</button>
+          </aside>
+
+          <!-- Escenario clínico derecho: Ilustración anatómica específica (Diadema / Gorro / Mano Ring) + Osciloscopio oscuro -->
+          <section class="senns-stage-card">
+            <div class="senns-stage-head">
+              <div class="row" style="gap:10px">
+                <span class="badge primary" id="chkPartBadge">P001</span>
+                <strong id="monStreamLabel" style="font-size:13.5px">Sin stream monitoreado</strong>
+                <span class="badge" id="impSummaryBadge">Desconectado</span>
+              </div>
+              <div class="senns-filter-row">
+                <select id="headsetProfileSel" title="Montaje EEG">
+                  <option value="bitbrain_12" selected>Diadem (12 ch)</option>
+                  <option value="bitbrain_32">Versatile (32 ch)</option>
+                </select>
+                <select id="scopeStreamSel" hidden></select>
+                <select id="vfNotchSel" title="Notch (solo visualización)">
+                  <option value="0">Notch: Off</option>
+                  <option value="60">Notch 60 Hz</option>
+                  <option value="50">Notch 50 Hz</option>
+                </select>
+                <select id="vfPassSel" title="Filtro banda (solo visualización)">
+                  <option value="none">Crudo AC</option>
+                  <option value="bandpass">1–30 Hz</option>
+                  <option value="highpass">HP 1 Hz</option>
+                  <option value="lowpass">LP 30 Hz</option>
+                </select>
+                <select id="vfOrderSel" title="Orden de canales EEG">
+                  <option value="sensor">Sensor</option>
+                  <option value="anatomic">Anatómico</option>
+                </select>
+                <select id="scopePageSel">
+                  <option value="0">Ch 1–12</option>
+                  <option value="12">Ch 13–24</option>
+                  <option value="24">Ch 25–32</option>
+                </select>
+                <select id="scopeGainSel">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1x</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="senns-stage-body">
+              <div class="senns-anatomy-pane">
+                <!-- Ilustración EEG (Diadema azul o gorro 32ch) -->
+                <svg id="headMapSvg" viewBox="0 0 280 270" width="235" height="230" aria-label="Mapa topográfico EEG">
+                  <polygon points="140,14 129,32 151,32" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
+                  <ellipse cx="36" cy="142" rx="9" ry="22" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
+                  <ellipse cx="244" cy="142" rx="9" ry="22" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
+                  <circle cx="140" cy="142" r="102" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="2"/>
+                  <g id="diademArcsLayer"></g>
+                  <line x1="140" y1="40" x2="140" y2="244" stroke="#e2e8f0" stroke-dasharray="3 3"/>
+                  <line x1="38" y1="142" x2="242" y2="142" stroke="#e2e8f0" stroke-dasharray="3 3"/>
+                  <g id="headElectrodesLayer"></g>
+                </svg>
+
+                <!-- Ilustración Bitbrain Ring (Mano + Anillo azul con sensores GSR/BVP/ACC) -->
+                <svg id="ringHandSvg" viewBox="0 0 240 270" width="220" height="240" aria-label="Sensor Bitbrain Ring" hidden>
+                  <!-- Mano gris clara estilo SennsLite -->
+                  <path d="M68,238 C58,215 56,184 56,154 L56,118 C56,109 68,109 68,118 L68,148 L74,148 L74,64 C74,54 90,54 90,64 L90,136 L98,136 L98,44 C98,34 116,34 116,44 L116,136 L124,136 L124,52 C124,42 142,42 142,52 L142,140 L150,140 L150,76 C150,66 166,66 166,76 L166,162 C166,196 154,220 140,238 Z" fill="#e5e7eb" stroke="#d1d5db" stroke-width="1.5"/>
+                  <!-- Cuerpo del sensor Bitbrain Ring azul translúcido sobre dedos medio/anular -->
+                  <rect x="94" y="56" width="54" height="72" rx="12" fill="#93c5fd" fill-opacity="0.72" stroke="#60a5fa" stroke-width="1.5"/>
+                  <rect x="117" y="64" width="6" height="44" rx="3" fill="#60a5fa" fill-opacity="0.45"/>
+                  <!-- Indicadores en vivo: BVP (cuadro superior der.), GSR izq y der (rectángulos inferiores) -->
+                  <rect id="ringPadBvp" x="128" y="82" width="11" height="15" rx="2" fill="#94a3b8"/>
+                  <rect id="ringPadGsr1" x="98" y="114" width="16" height="9" rx="2" fill="#94a3b8"/>
+                  <rect id="ringPadGsr2" x="128" y="114" width="16" height="9" rx="2" fill="#94a3b8"/>
+                  <text x="121" y="256" text-anchor="middle" font-size="11" fill="#64748b" font-weight="600">Bitbrain Ring · GSR / BVP / ACC</text>
+                </svg>
+
+                <div id="multiMonitorSummary" class="row" style="flex-wrap:wrap;justify-content:center;gap:4px" hidden></div>
+              </div>
+
+              <div class="senns-scope-wrap">
+                <canvas id="liveScopeCanvas" width="920" height="400"></canvas>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="senns-footer-bar">
+          <button type="button" class="btn-sm" id="backToDevicesBtn">← Volver a Dispositivos</button>
+          <span class="muted">Paso 2 de 3 · Los filtros de esta pantalla son solo visuales; los datos se graban crudos</span>
+          <button type="button" class="btn-primary" id="goRecordingBtn" style="padding:8px 18px">Lanzar Grabación XDF →</button>
+        </div>
+      </main>
+
+      <!-- ==================== VISTA 1C: GRABACIÓN ACTIVA Y GESTOR DE DATOS ==================== -->
+      <main id="view-recorder" class="view" hidden>
         <div id="recBanner" class="rec-strip">
           <div class="row" style="gap:16px">
             <div>
@@ -124,164 +347,13 @@
           </div>
         </div>
 
-        <!-- Fila superior: Estado de adaptadores BELAP -->
-        <div id="adapterStatusStrip" class="kpi-strip" style="margin-bottom:14px"></div>
-
-        <!-- Gestor de Dispositivos HAL (Paridad SennsLite V2.0: 15 perfiles Bitbrain + Plugins + Simulador + PC Check) -->
-        <section class="card" id="halDeviceSection" style="margin-bottom:14px">
-          <div class="card-head">
-            <div>
-              <h3>Gestor de Dispositivos y Plugins Biométricos (Paridad SennsLite V2.0)</h3>
-              <span class="muted">15 perfiles oficiales Bitbrain + plugins Tobii Pro / LSL · Emparejamiento BT · Modo simulador opcional</span>
-            </div>
-            <div class="row" style="flex-wrap:wrap">
-              <button type="button" class="btn-sm btn-primary" id="halAddDevBtn">+ Añadir dispositivo</button>
-              <button type="button" class="btn-sm" id="halOpenBtBtn">Emparejar Bluetooth</button>
-              <button type="button" class="btn-sm" id="halPcCheckBtn">Verificar PC</button>
-              <button type="button" class="btn-sm" id="halSettingsToggleBtn">Ajustes red / teclas</button>
-            </div>
-          </div>
-
-          <div id="halPcCheckMsg" class="status-bar" style="margin:0 0 10px" hidden></div>
-
-          <div id="halSettingsPanel" style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-subtle);margin-bottom:10px" hidden>
-            <div class="param-grid" style="margin-top:0;margin-bottom:8px">
-              <div>
-                <label class="field-lbl">Frecuencia de red eléctrica (Notch)</label>
-                <select id="cfgPowerLineSel">
-                  <option value="60">60 Hz (Perú / América / Japón)</option>
-                  <option value="50">50 Hz (Europa / Asia)</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-lbl">Modo de exportación CSV</label>
-                <select id="cfgCsvModeSel">
-                  <option value="full">CSV-Full (NaN en huecos + t0 común)</option>
-                  <option value="lite">CSV-Lite (sequenceNumber + timestamps)</option>
-                </select>
-              </div>
-            </div>
-            <label class="field-lbl">Atajos de teclado para marcadores en grabación (hasta 5 teclas únicas)</label>
-            <div id="cfgMarkersWrap" class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
-            <div class="row" style="justify-content:flex-end">
-              <button type="button" class="btn-sm btn-primary" id="cfgSaveBtn">Guardar configuración</button>
-            </div>
-          </div>
-
-          <div class="ab-grid">
-            <div>
-              <div class="row" style="justify-content:space-between;margin-bottom:6px">
-                <strong style="font-size:12.5px">Dispositivos configurados</strong>
-                <span class="muted" id="halDevCountLbl">0 equipos</span>
-              </div>
-              <div id="halDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
-            </div>
-            <div>
-              <div class="row" style="justify-content:space-between;margin-bottom:6px">
-                <strong style="font-size:12.5px">Modo Simulador de Pruebas (0 hardware requerido)</strong>
-                <span class="badge" id="halSimBadge">Apagado</span>
-              </div>
-              <div class="row" style="margin-bottom:6px">
-                <select id="halSimProfileSel" style="flex:1"></select>
-                <button type="button" class="btn-sm" id="halSimStartBtn">Iniciar simulador</button>
-                <button type="button" class="btn-sm btn-danger" id="halSimStopBtn" hidden>Detener</button>
-              </div>
-              <div id="halSimControls" style="font-size:12px" hidden>
-                <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px">
-                  <span class="muted">Probar calidad en canal 1:</span>
-                  <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
-                  <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
-                  <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
-                  <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
-                </div>
-                <div class="muted" id="halSimStatusTxt"></div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Fila superior: Mapa topográfico real 32ch / 12ch + Osciloscopio multipanel -->
-        <div class="hw-grid">
-          <section class="card headmap-box">
-            <div class="card-head" style="width:100%;margin-bottom:4px">
-              <h3>Montaje EEG (10-10)</h3>
-              <select id="headsetProfileSel" style="width:auto;padding:4px 8px;font-size:12px">
-                <option value="bitbrain_12" selected>Bitbrain Diadem (12 ch)</option>
-                <option value="bitbrain_32">Bitbrain Versatile (32 ch)</option>
-              </select>
-            </div>
-            <svg id="headMapSvg" viewBox="0 0 280 270" width="265" height="255" aria-label="Mapa topográfico de electrodos">
-              <polygon points="140,12 128,32 152,32" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
-              <ellipse cx="34" cy="142" rx="9" ry="22" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
-              <ellipse cx="246" cy="142" rx="9" ry="22" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8"/>
-              <circle cx="140" cy="142" r="104" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
-              <line x1="140" y1="38" x2="140" y2="246" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-              <line x1="36" y1="142" x2="244" y2="142" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-              <g id="headElectrodesLayer"></g>
-            </svg>
-            <div class="row" style="width:100%;justify-content:space-between">
-              <span class="badge" id="impSummaryBadge">Desconectado</span>
-              <span class="muted" id="monStreamLabel">Calidad RMS µV · Sin stream</span>
-            </div>
-            <div class="row" style="width:100%;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:10.5px;color:var(--muted)">
-              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#cbd5e1;margin-right:3px"></span>Sin señal</span>
-              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a34a;margin-right:3px"></span>Óptima</span>
-              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d97706;margin-right:3px"></span>Aceptable</span>
-              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#dc2626;margin-right:3px"></span>Mala</span>
-              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#334155;margin-right:3px"></span>Saturada</span>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-head">
-              <div>
-                <h3>Monitor Simultáneo de Señales en Tiempo Real</h3>
-                <span class="muted">Hasta 3 streams simultáneos · Filtros visuales no destructivos (grabación cruda)</span>
-              </div>
-              <div class="row" style="flex-wrap:wrap">
-                <select id="scopeStreamSel" style="width:auto;padding:4px 8px;font-size:12px" hidden></select>
-                <select id="vfNotchSel" style="width:auto;padding:4px 8px;font-size:12px" title="Filtro Notch (solo visualización)">
-                  <option value="0">Notch: Off</option>
-                  <option value="60">Notch 60 Hz</option>
-                  <option value="50">Notch 50 Hz</option>
-                </select>
-                <select id="vfPassSel" style="width:auto;padding:4px 8px;font-size:12px" title="Filtro de banda (solo visualización)">
-                  <option value="none">Filtro: Crudo AC</option>
-                  <option value="bandpass">Pasa-banda 1–30 Hz</option>
-                  <option value="highpass">Pasa-altos 1 Hz</option>
-                  <option value="lowpass">Pasa-bajos 30 Hz</option>
-                </select>
-                <select id="vfOrderSel" style="width:auto;padding:4px 8px;font-size:12px" title="Orden de canales EEG">
-                  <option value="sensor">Orden: Sensor</option>
-                  <option value="anatomic">Orden: Anatómico</option>
-                </select>
-                <select id="scopePageSel" style="width:auto;padding:4px 8px;font-size:12px">
-                  <option value="0">Canales 1 – 12</option>
-                  <option value="12">Canales 13 – 24</option>
-                  <option value="24">Canales 25 – 32</option>
-                </select>
-                <select id="scopeGainSel" style="width:auto;padding:4px 8px;font-size:12px">
-                  <option value="0.5">0.5x</option>
-                  <option value="1" selected>1x</option>
-                  <option value="2">2x</option>
-                  <option value="4">4x</option>
-                </select>
-                <button type="button" class="btn-sm" id="stopMonitorBtn" hidden>Detener monitores</button>
-              </div>
-            </div>
-            <div id="multiMonitorSummary" class="row" style="margin-bottom:8px" hidden></div>
-            <canvas id="liveScopeCanvas" width="920" height="290"></canvas>
-          </section>
-        </div>
-
-        <!-- Fila inferior: Streams LSL reales + Hardware Bluetooth/Tobii + Sesión BIDS -->
         <div class="rec-grid">
           <div style="display:flex;flex-direction:column;gap:16px">
             <section class="card">
               <div class="card-head">
                 <div>
-                  <h2>Streams LSL Activos en Red (liblsl 1.18)</h2>
-                  <span class="muted">Detecta streams reales de Bitbrain, Tobii, PsychoPy o LabRecorder</span>
+                  <h2>Streams LSL Seleccionados para Grabar</h2>
+                  <span class="muted">Marca los streams que se guardarán sincronizados en el archivo XDF</span>
                 </div>
                 <div class="row">
                   <button type="button" class="btn-sm btn-primary" id="recRefreshBtn">Buscar streams LSL</button>
@@ -293,7 +365,7 @@
 
               <div class="marker-panel">
                 <div class="row" style="justify-content:space-between;margin-bottom:8px">
-                  <strong style="font-size:12.5px">Marcadores sincronizados (LSL Markers)</strong>
+                  <strong style="font-size:12.5px">Marcadores sincronizados (LSL Markers + Atajos de teclado)</strong>
                   <span class="muted">Activos durante una grabación</span>
                 </div>
                 <div class="row" style="margin-bottom:8px">
@@ -309,49 +381,9 @@
                 </div>
                 <div id="recMarkerFeed" class="marker-feed"></div>
               </div>
-              <div id="recStatusBar" class="status-bar">En espera de equipos. Conecta tus dispositivos o inicia la emisión LSL y pulsa "Buscar streams LSL".</div>
+              <div id="recStatusBar" class="status-bar">En espera de grabación. Selecciona los streams activos y pulsa "Iniciar grabación XDF".</div>
             </section>
 
-            <!-- Detección real de Bluetooth, puertos COM y Tobii G3 en red -->
-            <section class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Detección de Hardware Local (Bluetooth · COM · Tobii G3)</h3>
-                  <span class="muted">Escaneo real del sistema operativo Windows</span>
-                </div>
-                <button type="button" class="btn-sm" id="scanHwBtn">Escanear hardware</button>
-              </div>
-              <div class="ab-grid" style="margin-bottom:10px">
-                <div>
-                  <div class="row" style="justify-content:space-between;margin-bottom:6px">
-                    <strong style="font-size:12.5px">Bluetooth del equipo</strong>
-                    <span class="badge" id="btAdapterBadge">Sin escanear</span>
-                  </div>
-                  <div id="btDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
-                </div>
-                <div>
-                  <div class="row" style="justify-content:space-between;margin-bottom:6px">
-                    <strong style="font-size:12.5px">Puertos serie (COM) y Tobii G3 LAN</strong>
-                  </div>
-                  <div id="comPortList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
-                  <div class="row">
-                    <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="IP Tobii G3">
-                    <button type="button" class="btn-sm" id="checkTobiiIpBtn">Verificar Tobii G3</button>
-                  </div>
-                  <div class="muted" id="tobiiNetStatus" style="margin-top:5px"></div>
-                </div>
-              </div>
-              <div id="helperProcBar" class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
-                <span class="badge" id="sennsliteProcBadge">SennsLite: sin verificar</span>
-                <span class="badge" id="tobiiProcBadge">Tobii Manager: sin verificar</span>
-              </div>
-              <div id="hwScanError" class="muted" style="color:var(--danger);font-size:12px;margin-bottom:6px" hidden></div>
-              <div class="muted">
-                Nota técnica: los equipos Bitbrain (Diadem 12 ch, Versatile 32 ch y Ring 32 Hz) se conectan por Bluetooth en Windows y transmiten mediante SennsLite / puente LSL; Tobii Pro Spark (60 Hz) opera vía USB (Tobii Pro SDK / puente LSL o exportación TSV).
-              </div>
-            </section>
-
-            <!-- Auditoría de sincronización multimodal XDF -->
             <section class="card" id="syncAuditBox" hidden>
               <div class="card-head">
                 <div>
@@ -370,7 +402,7 @@
 
           <aside class="card">
             <div class="card-head">
-              <h3>Configuración de Archivo (BIDS)</h3>
+              <h3>Archivo BIDS y Grabaciones</h3>
               <label class="switch-row"><input type="checkbox" id="recCompress"> .xdfz</label>
             </div>
             <div class="param-grid" style="margin-top:0">
@@ -386,12 +418,47 @@
 
             <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
               <div class="row" style="justify-content:space-between">
-                <strong style="font-size:13px">Grabaciones XDF locales</strong>
+                <strong style="font-size:13px">Gestor de grabaciones (XDF · EDF+ · CSV)</strong>
                 <button type="button" class="btn-sm" id="recRefreshFilesBtn">Actualizar</button>
               </div>
               <div id="recFileList" class="rec-file-list"></div>
             </div>
           </aside>
+        </div>
+      </main>
+
+      <!-- ==================== VISTA CONFIGURACIÓN GLOBAL (PARIDAD SENNSLITE SETTINGS) ==================== -->
+      <main id="view-settings" class="view" hidden>
+        <div class="card" id="halSettingsPanel" style="max-width:860px;margin:0 auto">
+          <div class="card-head">
+            <div>
+              <h2>Configuración Global de Adquisición y Exportación</h2>
+              <span class="muted">Preferencias de red eléctrica, formato CSV y teclas rápidas para marcadores</span>
+            </div>
+          </div>
+          <div class="param-grid" style="margin-top:0;margin-bottom:14px">
+            <div>
+              <label class="field-lbl">Frecuencia de red eléctrica (Notch por defecto)</label>
+              <select id="cfgPowerLineSel">
+                <option value="60">60 Hz (Perú / América / Japón)</option>
+                <option value="50">50 Hz (Europa / Asia)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl">Modo de exportación CSV (SennsLite V2.0)</label>
+              <select id="cfgCsvModeSel">
+                <option value="full">CSV-Full (NaN en huecos + t0 común entre equipos)</option>
+                <option value="lite">CSV-Lite (sequenceNumber + timestamps por paquete)</option>
+              </select>
+            </div>
+          </div>
+          <div style="padding-top:12px;border-top:1px solid var(--border);margin-bottom:14px">
+            <label class="field-lbl">Teclas rápidas para marcadores durante grabación (hasta 5 teclas únicas)</label>
+            <div id="cfgMarkersWrap" class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px"></div>
+          </div>
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="btn-primary" id="cfgSaveBtn" style="padding:8px 18px">Guardar configuración</button>
+          </div>
         </div>
       </main>
 

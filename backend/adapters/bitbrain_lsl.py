@@ -21,7 +21,11 @@ def classify_bitbrain_stream(meta: dict[str, Any]) -> dict[str, Any] | None:
     stype = str(meta.get("type") or "")
     n_ch = int(meta.get("channel_count") or 0)
     srate = float(meta.get("nominal_srate") or 0.0)
-    low = f"{name} {stype}".lower()
+    name_low = name.lower()
+    type_low = stype.lower()
+    if type_low == "markers" or name_low.endswith("_quality") or name_low in ("markers", "sync", "start_stop"):
+        return None
+    low = f"{name_low} {type_low}"
 
     if any(k in low for k in ("ring", "eda", "gsr", "bvp", "ppg", "galvanic")):
         return {

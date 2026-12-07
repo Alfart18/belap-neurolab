@@ -242,7 +242,7 @@
   };
 
   $('halSettingsToggleBtn').onclick = () => {
-    $('halSettingsPanel').hidden = !$('halSettingsPanel').hidden;
+    window.Studio.switchView?.('settings');
   };
 
   $('cfgSaveBtn').onclick = async () => {

@@ -23,7 +23,7 @@ const AppState = {
   refFrame: 0,
   videoUrl: null,
   dirty: false,
-  currentView: 'recorder',
+  currentView: 'devices',
 };
 window.Studio.state = AppState;
 window.Studio.$ = $;
@@ -72,10 +72,12 @@ window.Studio.api = api;
 })();
 
 // ==================== NAVEGACIÓN PRINCIPAL ====================
-const ALL_VIEWS = ['recorder', 'experiments', 'eeg', 'ring', 'prep', 'capture', 'studio', 'batch', 'studies'];
+const ALL_VIEWS = ['devices', 'checking', 'recorder', 'experiments', 'eeg', 'ring', 'prep', 'capture', 'studio', 'batch', 'studies', 'settings'];
 const VIEW_TITLES = {
-  recorder: ['Dispositivos, Adaptadores y Grabación LSL', 'Bitbrain Diadem 12ch · Versatile 32ch · Ring · Tobii Pro Spark / G3 · liblsl 1.18'],
-  experiments: ['Diseñador de Experimentos', 'Protocolos, estímulos sincronizados (VSync) y escalas SAM'],
+  devices: ['1. Dispositivos y Estudio', 'Configuración de equipos Bitbrain (15 modelos), Tobii Pro, Bluetooth y simulador'],
+  checking: ['2. Verificación de Sensores', 'Calidad de señal en tiempo real (5 niveles) · Osciloscopio clínico · Filtros visuales'],
+  recorder: ['3. Grabación XDF y Gestor de Datos', 'Adquisición sincronizada LSL · Marcadores · Exportación XDF / EDF+ / CSV'],
+  experiments: ['4. Diseñador de Experimentos', 'Protocolos, estímulos sincronizados (VSync) y escalas SAM'],
   eeg: ['Análisis EEG (Preprocesamiento · PSD · ERP)', 'Filtros 0.1–30 Hz · Calidad canales · PSD global/condición · ERP N200/P300'],
   ring: ['Análisis Bitbrain Ring (EDA · BVP · ACC)', '32 SPS · Descomposición SCL/SCR · Pulso BVP/HR · Artefactos ±4G'],
   prep: ['Carga y Sincronización Multimodal', 'Tobii Pro Spark (TSV/CSV) · Tobii Pro Glasses 3 · Archivos XDF'],
@@ -83,6 +85,7 @@ const VIEW_TITLES = {
   studio: ['Resultados, Mapas de Calor y Métricas', 'Enfoque limpio · Scanpath Replay · Comparador A/B'],
   batch: ['Procesamiento por Lotes', 'Múltiples sesiones de participantes Tobii'],
   studies: ['Estudios, Participantes y Sesiones BELAP', 'Repositorio SQLite · Trazabilidad · Exportación CSV (R / SPSS / JASP)'],
+  settings: ['Configuración Global', 'Frecuencia de red (50/60 Hz) · Formato CSV-Full/Lite · Atajos de marcadores'],
 };
 
 function switchView(viewName) {
@@ -95,10 +98,12 @@ function switchView(viewName) {
   document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
-  const [title, pill] = VIEW_TITLES[viewName] || ['NeuroLab Desktop · BELAP', ''];
+  const [title, pill] = VIEW_TITLES[viewName] || ['BELAP NeuroLab Desktop', ''];
   if ($('topbarTitle')) $('topbarTitle').textContent = title;
   if ($('topbarPill')) $('topbarPill').textContent = pill;
 
+  if (viewName === 'devices' && window.Studio.onEnterDevices) window.Studio.onEnterDevices();
+  if (viewName === 'checking' && window.Studio.onEnterChecking) window.Studio.onEnterChecking();
   if (viewName === 'recorder' && window.Studio.onEnterRecorder) window.Studio.onEnterRecorder();
   if (viewName === 'experiments' && window.Studio.onEnterExperiments) window.Studio.onEnterExperiments();
   if (viewName === 'eeg' && window.Studio.onEnterEeg) window.Studio.onEnterEeg();
@@ -507,5 +512,5 @@ $('historyDrawerBackdrop').onclick = e => {
 
 // Inicialización al cargar todos los módulos
 window.addEventListener('DOMContentLoaded', () => {
-  switchView('recorder');
+  switchView('devices');
 });

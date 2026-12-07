@@ -214,9 +214,10 @@ class RealLSLRecorder:
                             rate_n += len(samples)
 
                             if expected_dt > 0 and timestamps:
+                                gap_thresh = max(0.25, expected_dt * 4.5)
                                 prev_t = mon["last_ts"]
                                 for t_val in timestamps:
-                                    if prev_t is not None and (t_val - prev_t) > expected_dt * 2.2:
+                                    if prev_t is not None and (t_val - prev_t) > gap_thresh:
                                         mon["gap_count"] += 1
                                     prev_t = t_val
                                 mon["last_ts"] = prev_t

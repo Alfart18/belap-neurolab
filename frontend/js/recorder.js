@@ -89,8 +89,9 @@
       const sdkNote = ad.adapter_id === 'bitbrain'
         ? (ad.c_sdk_detected ? 'C SDK + LSL' : 'Vía LSL (SennsLite)')
         : (ad.py_sdk_installed || ad.c_dll_detected ? 'Tobii SDK + TSV' : 'Puente LSL / TSV');
-      const devTxt = ad.device_count > 0
-        ? ad.devices.map(d => d.model_name || d.stream_name).join(', ')
+      const uniqueModels = [...new Set((ad.devices || []).map(d => d.model_name || d.stream_name))];
+      const devTxt = uniqueModels.length > 0
+        ? uniqueModels.join(' · ')
         : stateLabel[ad.state] || ad.state;
       return `
         <div class="kpi-card ${stateCls[ad.state] || ''}">
@@ -127,18 +128,75 @@
     }
 
     const ns = 'http://www.w3.org/2000/svg';
+    const activeMon = (latestMonitor?.monitors || []).find(m => m.stream_uid === activeScopeUid) || (latestMonitor?.monitors || [])[0];
+    const isRingActive = activeMon && activeMon.modality === 'ring';
+
+    const headSvg = $('headMapSvg');
+    const handSvg = $('ringHandSvg');
+    if (headSvg) headSvg.hidden = !!isRingActive;
+    if (handSvg) handSvg.hidden = !isRingActive;
+
+    const qualColor = (st) => {
+      if (st === 'ok') return '#10b981';
+      if (st === 'warn') return '#f59e0b';
+      if (st === 'bad') return '#ef4444';
+      if (st === 'saturated') return '#1e293b';
+      return '#94a3b8';
+    };
+
+    if (isRingActive) {
+      const q = activeMon.quality || [];
+      const gsrC = qualColor(q[0]?.status);
+      const bvpC = qualColor(q[1]?.status);
+      if ($('ringPadGsr1')) $('ringPadGsr1').setAttribute('fill', gsrC);
+      if ($('ringPadGsr2')) $('ringPadGsr2').setAttribute('fill', gsrC);
+      if ($('ringPadBvp')) $('ringPadBvp').setAttribute('fill', bvpC);
+      $('monStreamLabel').textContent = `${activeMon.stream_name} · Bitbrain Ring (32 Hz)`;
+      $('impSummaryBadge').textContent = `${activeMon.live_hz} Hz · Activo`;
+      $('impSummaryBadge').className = 'badge ok';
+      return;
+    }
+
+    const arcsLayer = $('diademArcsLayer');
+    if (arcsLayer) {
+      arcsLayer.replaceChildren();
+      if (profile === 'bitbrain_12') {
+        const arcStyle = 'fill:none;stroke:#93c5fd;stroke-width:6.5;stroke-linecap:round;opacity:0.85';
+        const paths = [
+          'M 80 76 Q 140 50 200 76',
+          'M 104 102 Q 140 96 176 102',
+          'M 104 184 Q 140 190 176 184',
+          'M 80 208 Q 140 236 200 208',
+          'M 80 76 Q 64 142 80 208',
+          'M 200 76 Q 216 142 200 208',
+        ];
+        paths.forEach(dStr => {
+          const p = document.createElementNS(ns, 'path');
+          p.setAttribute('d', dStr);
+          p.setAttribute('style', arcStyle);
+          arcsLayer.appendChild(p);
+        });
+      }
+    }
+
     layer.replaceChildren();
     let nOk = 0, nBad = 0, nMatched = 0;
 
     if (profile === 'bitbrain_12') {
       const gRef = document.createElementNS(ns, 'g');
       const cGnd = document.createElementNS(ns, 'circle');
-      cGnd.setAttribute('cx', '140'); cGnd.setAttribute('cy', '56'); cGnd.setAttribute('r', '7.5');
-      cGnd.setAttribute('fill', '#ffffff'); cGnd.setAttribute('stroke', '#94a3b8'); cGnd.setAttribute('stroke-dasharray', '2 2');
+      cGnd.setAttribute('cx', '140'); cGnd.setAttribute('cy', '56'); cGnd.setAttribute('r', '8.2');
+      cGnd.setAttribute('fill', '#64748b'); cGnd.setAttribute('stroke', '#475569');
       const tGnd = document.createElementNS(ns, 'text');
       tGnd.setAttribute('x', '140'); tGnd.setAttribute('y', '58.5'); tGnd.setAttribute('text-anchor', 'middle');
-      tGnd.setAttribute('font-size', '6.2'); tGnd.setAttribute('fill', '#64748b'); tGnd.textContent = 'GND';
-      gRef.append(cGnd, tGnd);
+      tGnd.setAttribute('font-size', '6.2'); tGnd.setAttribute('fill', '#ffffff'); tGnd.setAttribute('font-weight', '600'); tGnd.textContent = 'GND';
+      const cRef = document.createElementNS(ns, 'circle');
+      cRef.setAttribute('cx', '36'); cRef.setAttribute('cy', '142'); cRef.setAttribute('r', '8.2');
+      cRef.setAttribute('fill', '#64748b'); cRef.setAttribute('stroke', '#475569');
+      const tRef = document.createElementNS(ns, 'text');
+      tRef.setAttribute('x', '36'); tRef.setAttribute('y', '144.5'); tRef.setAttribute('text-anchor', 'middle');
+      tRef.setAttribute('font-size', '6.2'); tRef.setAttribute('fill', '#ffffff'); tRef.setAttribute('font-weight', '600'); tRef.textContent = 'REF';
+      gRef.append(cGnd, tGnd, cRef, tRef);
       layer.appendChild(gRef);
     }
 
@@ -254,7 +312,9 @@
       chip.onclick = () => {
         activeScopeUid = m.stream_uid;
         selEl.value = m.stream_uid;
+        renderCheckingDeviceList();
         renderMultiMonitorBar();
+        renderHeadMap();
         drawScope();
       };
       sumEl.append(chip);
@@ -263,69 +323,234 @@
 
   $('scopeStreamSel').onchange = () => {
     activeScopeUid = $('scopeStreamSel').value;
+    renderCheckingDeviceList();
     renderMultiMonitorBar();
+    renderHeadMap();
     drawScope();
   };
+
+  function renderCheckingDeviceList() {
+    const box = $('chkDeviceList');
+    if (!box) return;
+    if ($('chkPartBadge')) $('chkPartBadge').textContent = $('recPart')?.value.trim() || 'P001';
+    const numericStreams = knownStreams.filter(s => s.channel_format !== 'string' && !String(s.name || '').toLowerCase().endsWith('_quality'));
+    if (!numericStreams.length) {
+      box.innerHTML = '<div class="muted" style="font-size:12px;padding:8px 2px">No hay streams LSL activos. Enciende tu equipo (o activa el Simulador en Paso 1) y pulsa <strong>Buscar LSL</strong>.</div>';
+      return;
+    }
+    box.replaceChildren();
+    numericStreams.forEach(st => {
+      const isMon = monitoredUids.has(st.uid);
+      const isSel = activeScopeUid === st.uid;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'senns-dev-row' + (isSel ? ' active' : '');
+      const srTxt = st.nominal_srate ? `${st.nominal_srate} Hz` : 'LSL';
+      btn.innerHTML = `
+        <div style="min-width:0">
+          <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(st.name)}</strong>
+          <small>${escapeHtml(st.model_name || st.type)} · ${srTxt}</small>
+        </div>
+        <span class="badge ${isMon ? 'ok' : ''}">${isMon ? 'En vivo' : 'Ver'}</span>
+      `;
+      btn.onclick = async () => {
+        if (!monitoredUids.has(st.uid)) {
+          await toggleMonitorStream(st.uid);
+        } else {
+          activeScopeUid = st.uid;
+          renderCheckingDeviceList();
+          renderMultiMonitorBar();
+          renderHeadMap();
+          drawScope();
+        }
+      };
+      box.append(btn);
+    });
+  }
 
   function drawScope() {
     if (!sctx || !scopeCanvas) return;
     const W = scopeCanvas.width, H = scopeCanvas.height;
     sctx.clearRect(0, 0, W, H);
-    sctx.fillStyle = '#fbfcfd';
+    sctx.fillStyle = '#262626';
     sctx.fillRect(0, 0, W, H);
-
-    sctx.strokeStyle = '#eef2f6';
-    sctx.lineWidth = 1;
-    for (let x = 76; x < W; x += 60) {
-      sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, H); sctx.stroke();
-    }
-    for (let y = 0; y < H; y += 36) {
-      sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(W, y); sctx.stroke();
-    }
 
     const monitors = latestMonitor?.monitors || [];
     const activeMon = monitors.find(m => m.stream_uid === activeScopeUid) || monitors[0];
 
     if (!activeMon || !activeMon.waves?.length) {
-      sctx.fillStyle = '#64748b';
-      sctx.font = '500 13.5px "Segoe UI", system-ui, sans-serif';
+      sctx.fillStyle = '#e2e8f0';
+      sctx.font = '500 14px "Segoe UI", system-ui, sans-serif';
       sctx.textAlign = 'center';
-      sctx.fillText('Sin streams conectados. Busca streams LSL y pulsa "Monitorear" (hasta 3 equipos simultáneos).', W / 2, H / 2 - 6);
+      sctx.fillText('Selecciona un dispositivo en el panel izquierdo para ver su señal clínica en vivo', W / 2, H / 2 - 8);
       sctx.fillStyle = '#94a3b8';
       sctx.font = '12px "Segoe UI", system-ui, sans-serif';
-      sctx.fillText('Bitbrain Diadem 12ch · Versatile 32ch · Bitbrain Ring 32Hz · Tobii Pro Spark (0 datos simulados)', W / 2, H / 2 + 16);
+      sctx.fillText('Bitbrain Diadem (12 ch) · Bitbrain Versatile (32 ch) · Bitbrain Ring (GSR / BVP / ACC) · Tobii Pro', W / 2, H / 2 + 16);
       sctx.textAlign = 'left';
       return;
     }
 
-    const pageStart = activeMon.waves.length > 12 ? (Number($('scopePageSel').value) || 0) : 0;
+    const qualHex = (st) => {
+      if (st === 'ok') return '#10b981';
+      if (st === 'warn') return '#f59e0b';
+      if (st === 'bad') return '#ef4444';
+      if (st === 'saturated') return '#1e293b';
+      return '#71717a';
+    };
+
     const gain = Number($('scopeGainSel').value) || 1;
+    const leftPad = 86;
+    const rightPad = 56;
+    const bottomAxis = 22;
+    const plotW = W - leftPad - rightPad;
+
+    // ---- MODO BITBRAIN RING (3 paneles oscuros apilados: GSR cyan, BVP coral, ACC mint) ----
+    if (activeMon.modality === 'ring') {
+      const panels = [
+        { title: 'GSR', scale: '20 uS', indices: [0], colors: ['#38bdf8'] },
+        { title: 'BVP', scale: '250 uV', indices: [1], colors: ['#fb7185'] },
+        { title: 'ACC', scale: '8 G', indices: [2, 3, 4], colors: ['#34d399', '#2dd4bf', '#6ee7b7'] },
+      ];
+      const gap = 12;
+      const usableH = H - bottomAxis - gap * 2 - 12;
+      const panelH = usableH / 3;
+
+      panels.forEach((p, pi) => {
+        const top = 6 + pi * (panelH + gap);
+        // Fondo oscuro del subpanel
+        sctx.fillStyle = '#1f2124';
+        sctx.fillRect(leftPad, top, plotW, panelH);
+        sctx.strokeStyle = '#3f3f46';
+        sctx.lineWidth = 1;
+        sctx.strokeRect(leftPad, top, plotW, panelH);
+
+        // Cuadrícula vertical (0..7 s)
+        sctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        for (let g = 1; g < 7; g++) {
+          const gx = leftPad + (g / 7) * plotW;
+          sctx.beginPath(); sctx.moveTo(gx, top); sctx.lineTo(gx, top + panelH); sctx.stroke();
+        }
+        // Línea central
+        sctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        sctx.beginPath(); sctx.moveTo(leftPad, top + panelH / 2); sctx.lineTo(leftPad + plotW, top + panelH / 2); sctx.stroke();
+
+        // Etiqueta y círculos de calidad a la izquierda
+        sctx.fillStyle = '#cbd5e1';
+        sctx.font = '600 11px "Segoe UI", sans-serif';
+        sctx.fillText(p.title, 10, top + 16);
+
+        p.indices.forEach((ci, subIdx) => {
+          const ch = activeMon.waves[ci];
+          const q = (activeMon.quality || [])[ci];
+          const dotY = top + (panelH / (p.indices.length + 1)) * (subIdx + 1);
+          sctx.beginPath();
+          sctx.arc(62, dotY, 8.5, 0, Math.PI * 2);
+          sctx.fillStyle = qualHex(q?.status);
+          sctx.fill();
+          sctx.fillStyle = '#ffffff';
+          sctx.font = '700 9.5px "Segoe UI", sans-serif';
+          sctx.textAlign = 'center';
+          sctx.fillText(String(subIdx + 1), 62, dotY + 3.5);
+          sctx.textAlign = 'left';
+
+          if (!ch || !ch.values || ch.values.length < 2) return;
+          const vals = ch.values;
+          let mean = 0;
+          for (let i = 0; i < vals.length; i++) mean += vals[i];
+          mean /= vals.length;
+          let maxDev = 0;
+          for (let i = 0; i < vals.length; i++) maxDev = Math.max(maxDev, Math.abs(vals[i] - mean));
+          const norm = Math.max(maxDev, 1e-6);
+          const subCy = p.indices.length === 1 ? (top + panelH / 2) : (top + (panelH / (p.indices.length + 1)) * (subIdx + 1));
+          const amp = (panelH / (p.indices.length === 1 ? 2.5 : 4.2)) * gain;
+
+          sctx.strokeStyle = p.colors[subIdx % p.colors.length];
+          sctx.lineWidth = 1.4;
+          sctx.beginPath();
+          for (let i = 0; i < vals.length; i++) {
+            const x = leftPad + (i / (vals.length - 1)) * plotW;
+            const y = subCy - Math.max(-panelH * 0.46, Math.min(panelH * 0.46, ((vals[i] - mean) / norm) * amp));
+            if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+          }
+          sctx.stroke();
+        });
+
+        // Escala derecha estilo SennsLite
+        const bx = leftPad + plotW + 10;
+        sctx.strokeStyle = '#94a3b8';
+        sctx.lineWidth = 1.2;
+        sctx.beginPath();
+        sctx.moveTo(bx, top + 14); sctx.lineTo(bx, top + panelH - 14);
+        sctx.moveTo(bx - 3, top + 14); sctx.lineTo(bx + 3, top + 14);
+        sctx.moveTo(bx - 3, top + panelH - 14); sctx.lineTo(bx + 3, top + panelH - 14);
+        sctx.stroke();
+        sctx.fillStyle = '#cbd5e1';
+        sctx.font = '600 10px Consolas, monospace';
+        sctx.fillText(p.scale, bx + 6, top + panelH / 2 + 4);
+      });
+
+      // Eje inferior 0..7 s
+      sctx.fillStyle = '#94a3b8';
+      sctx.font = '10.5px Consolas, monospace';
+      for (let g = 0; g <= 7; g++) {
+        const gx = leftPad + (g / 7) * plotW;
+        sctx.fillText(`${g}s`, gx - 6, H - 6);
+      }
+      return;
+    }
+
+    // ---- MODO EEG / GENÉRICO (Osciloscopio clínico oscuro estilo SennsLite) ----
+    const pageStart = activeMon.waves.length > 12 ? (Number($('scopePageSel').value) || 0) : 0;
     const slice = activeMon.waves.slice(pageStart, pageStart + 12);
+    const qualSlice = (activeMon.quality || []).slice(pageStart, pageStart + 12);
     if (!slice.length) {
-      sctx.fillStyle = '#64748b';
+      sctx.fillStyle = '#cbd5e1';
       sctx.font = '13px "Segoe UI", system-ui, sans-serif';
       sctx.textAlign = 'center';
-      sctx.fillText(`Este stream tiene ${activeMon.waves.length} canal(es). Selecciona "Canales 1 – 12".`, W / 2, H / 2);
+      sctx.fillText(`Este stream tiene ${activeMon.waves.length} canal(es). Selecciona "Ch 1–12".`, W / 2, H / 2);
       sctx.textAlign = 'left';
       return;
     }
 
-    const rowH = H / slice.length;
-    const leftPad = 76;
-    const plotW = W - leftPad - 12;
+    const plotTop = 8;
+    const plotH = H - plotTop - bottomAxis;
+    const rowH = plotH / slice.length;
 
-    sctx.strokeStyle = '#e2e8f0';
-    sctx.beginPath(); sctx.moveTo(leftPad - 4, 0); sctx.lineTo(leftPad - 4, H); sctx.stroke();
+    // Cuadrícula vertical 0..7 s
+    sctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    sctx.lineWidth = 1;
+    for (let g = 0; g <= 7; g++) {
+      const gx = leftPad + (g / 7) * plotW;
+      sctx.beginPath(); sctx.moveTo(gx, plotTop); sctx.lineTo(gx, plotTop + plotH); sctx.stroke();
+      sctx.fillStyle = '#94a3b8';
+      sctx.font = '10.5px Consolas, monospace';
+      sctx.fillText(`${g}s`, gx - 5, H - 6);
+    }
 
     slice.forEach((ch, idx) => {
-      const cy = rowH * (idx + 0.5);
-      sctx.strokeStyle = '#e2e8f0';
-      sctx.lineWidth = 0.8;
-      sctx.beginPath(); sctx.moveTo(leftPad, cy); sctx.lineTo(W - 8, cy); sctx.stroke();
+      const cy = plotTop + rowH * (idx + 0.5);
+      const q = qualSlice[idx];
 
-      sctx.fillStyle = '#334155';
+      // Línea base tenue por canal
+      sctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      sctx.lineWidth = 0.8;
+      sctx.beginPath(); sctx.moveTo(leftPad, cy); sctx.lineTo(leftPad + plotW, cy); sctx.stroke();
+
+      // Círculo numerado de calidad a la izquierda (paridad SennsLite)
+      sctx.beginPath();
+      sctx.arc(20, cy, 9.5, 0, Math.PI * 2);
+      sctx.fillStyle = qualHex(q?.status);
+      sctx.fill();
+      sctx.fillStyle = '#ffffff';
+      sctx.font = '700 9.5px "Segoe UI", sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText(String(pageStart + idx + 1), 20, cy + 3.2);
+      sctx.textAlign = 'left';
+
+      // Etiqueta de electrodo
+      sctx.fillStyle = '#e2e8f0';
       sctx.font = '600 11px Consolas, monospace';
-      sctx.fillText(String(ch.label || `Ch${pageStart + idx + 1}`).slice(0, 9), 8, cy + 4);
+      sctx.fillText(String(ch.label || `Ch${pageStart + idx + 1}`).slice(0, 6), 36, cy + 4);
 
       const vals = ch.values || [];
       if (vals.length < 2) return;
@@ -334,15 +559,12 @@
       for (let i = 0; i < vals.length; i++) mean += vals[i];
       mean /= vals.length;
       let maxDev = 0;
-      for (let i = 0; i < vals.length; i++) {
-        const d = Math.abs(vals[i] - mean);
-        if (d > maxDev) maxDev = d;
-      }
-      const norm = Math.max(maxDev, 1e-6);
-      const amp = (rowH * 0.42) * gain;
+      for (let i = 0; i < vals.length; i++) maxDev = Math.max(maxDev, Math.abs(vals[i] - mean));
+      const norm = Math.max(maxDev, 25.0);
+      const amp = (rowH * 0.44) * gain;
 
-      sctx.strokeStyle = TRACE_COLORS[idx % TRACE_COLORS.length];
-      sctx.lineWidth = 1.35;
+      sctx.strokeStyle = q?.status === 'saturated' ? '#94a3b8' : '#f5b971';
+      sctx.lineWidth = 1.25;
       sctx.beginPath();
       for (let i = 0; i < vals.length; i++) {
         const x = leftPad + (i / (vals.length - 1)) * plotW;
@@ -352,6 +574,21 @@
       }
       sctx.stroke();
     });
+
+    // Barra de escala derecha 120 uV (estilo SennsLite)
+    const bx = leftPad + plotW + 10;
+    const by1 = plotTop + plotH - 42;
+    const by2 = plotTop + plotH - 8;
+    sctx.strokeStyle = '#cbd5e1';
+    sctx.lineWidth = 1.3;
+    sctx.beginPath();
+    sctx.moveTo(bx, by1); sctx.lineTo(bx, by2);
+    sctx.moveTo(bx - 3, by1); sctx.lineTo(bx + 3, by1);
+    sctx.moveTo(bx - 3, by2); sctx.lineTo(bx + 3, by2);
+    sctx.stroke();
+    sctx.fillStyle = '#cbd5e1';
+    sctx.font = '600 10px Consolas, monospace';
+    sctx.fillText('120uV', bx + 5, (by1 + by2) / 2 + 3);
   }
   $('scopePageSel').onchange = drawScope;
   $('scopeGainSel').onchange = drawScope;
@@ -371,6 +608,7 @@
           $('headsetProfileSel').value = 'bitbrain_32';
         }
       }
+      renderCheckingDeviceList();
       renderMultiMonitorBar();
       renderHeadMap();
       drawScope();
@@ -393,6 +631,7 @@
       }
       $('stopMonitorBtn').hidden = !latestMonitor.connected;
       renderStreams();
+      renderCheckingDeviceList();
       renderMultiMonitorBar();
       renderHeadMap();
       drawScope();
@@ -409,6 +648,7 @@
       activeScopeUid = null;
       $('stopMonitorBtn').hidden = true;
       renderStreams();
+      renderCheckingDeviceList();
       renderMultiMonitorBar();
       renderHeadMap();
       drawScope();
@@ -589,6 +829,7 @@
     });
 
     renderStreams(st.active_stats || []);
+    renderCheckingDeviceList();
   }
 
   async function refrescarStreamsLsl() {
@@ -899,7 +1140,8 @@
   function iniciarPolling() {
     if (!statusPollTimer) {
       statusPollTimer = setInterval(async () => {
-        if (window.Studio.state.currentView !== 'recorder' && !isRecording) return;
+        const v = window.Studio.state.currentView;
+        if (v !== 'recorder' && v !== 'checking' && v !== 'devices' && !isRecording) return;
         try {
           const st = await (await api('api/lsl/status')).json();
           aplicarEstadoLsl(st);
@@ -908,29 +1150,51 @@
     }
     if (!wavePollTimer) {
       wavePollTimer = setInterval(() => {
-        if (window.Studio.state.currentView !== 'recorder') return;
+        if (window.Studio.state.currentView !== 'checking') return;
         if (monitoredUids.size > 0) pollLiveWaves();
       }, 220);
     }
   }
+
+  $('goCheckingBtn').onclick = () => switchView('checking');
+  $('backToDevicesBtn').onclick = () => switchView('devices');
+  $('goRecordingBtn').onclick = () => switchView('recorder');
+  $('chkRefreshBtn').onclick = refrescarStreamsLsl;
 
   window.Studio.refrescarStreamsLsl = refrescarStreamsLsl;
   window.Studio.enviarMarcador = enviarMarcador;
   window.Studio.isRecording = () => isRecording;
   window.Studio.setRecStatus = setRecStatus;
 
-  window.Studio.onEnterRecorder = async () => {
-    actualizarPreviewBids();
-    renderHeadMap();
-    drawScope();
+  window.Studio.onEnterDevices = async () => {
     iniciarPolling();
     try {
       const st = await (await api('api/lsl/status')).json();
       aplicarEstadoLsl(st);
     } catch {}
     await cargarEstadoAdaptadores();
-    await cargarGrabaciones();
     if (!hwScannedOnce) escanearHardwareLocal();
+  };
+
+  window.Studio.onEnterChecking = async () => {
+    iniciarPolling();
+    try {
+      const st = await (await api('api/lsl/status')).json();
+      aplicarEstadoLsl(st);
+    } catch {}
+    renderCheckingDeviceList();
+    renderHeadMap();
+    drawScope();
     await pollLiveWaves();
+  };
+
+  window.Studio.onEnterRecorder = async () => {
+    actualizarPreviewBids();
+    iniciarPolling();
+    try {
+      const st = await (await api('api/lsl/status')).json();
+      aplicarEstadoLsl(st);
+    } catch {}
+    await cargarGrabaciones();
   };
 })();
