@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .edf_io import read_edf_as_xdf
 from .hardware import BITBRAIN_12_CH, BITBRAIN_32_CH
 from .xdf_io import read_xdf
 
@@ -211,8 +212,12 @@ def _calcular_faa(channels: list[str], freqs: np.ndarray, psd_abs: np.ndarray) -
 
 
 def extraer_eeg_y_eventos_xdf(xdf_path: str | Path) -> dict:
-    """Extrae el stream EEG (limpiando canales '33'/misc), marcadores y pupila si existen."""
-    xdf = read_xdf(xdf_path, synchronize_clocks=True)
+    """Extrae el stream EEG (limpiando canales '33'/misc), marcadores y pupila desde XDF o EDF/EDF+."""
+    p = Path(xdf_path)
+    if p.suffix.lower() == ".edf":
+        xdf = read_edf_as_xdf(p)
+    else:
+        xdf = read_xdf(p, synchronize_clocks=True)
     eeg_stream = None
     for st in xdf["streams"]:
         n_low = (st["info"]["name"] or "").lower()

@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 
 from backend.adapters.tobii_screen import cargar_tobii_screen_tsv
 from backend.biometrics import calcular_sennsmetrics_bloque
+from backend.eeg_analysis import ejecutar_pipeline_eeg
 from backend.hardware import (
     BITBRAIN_12_CH,
     BITBRAIN_32_CH,
@@ -194,6 +195,56 @@ class TestBelapUnit(unittest.TestCase):
         det = _detrend_ac(raw)
         self.assertLess(abs(float(np.mean(det))), 1e-6)
         self.assertLess(abs(float(np.std(det)) - float(np.std(ac))), 1.5)
+
+    def test_edf_plus_reader_and_eeg_pipeline(self):
+        with tempfile.TemporaryDirectory() as td:
+            edf_path = Path(td) / "diadem_sample.edf"
+            sigs = [f"EEG {c}-REF" for c in BITBRAIN_12_CH] + ["EDF Annotations"]
+            ns = len(sigs)
+            n_recs = 6
+            fs = 256
+            ann_samps = 32
+            hdr_bytes = 256 + ns * 256
+
+            def pad(s: str, n: int) -> bytes:
+                return s.encode("latin1")[:n].ljust(n, b" ")
+
+            main_hdr = (
+                pad("0", 8) + pad("P_EDF", 80) + pad("BELAP_REC", 80)
+                + pad("07.12.26", 8) + pad("10.00.00", 8) + pad(str(hdr_bytes), 8)
+                + pad("EDF+C", 44) + pad(str(n_recs), 8) + pad("1", 8) + pad(str(ns), 4)
+            )
+            labels_b = b"".join(pad(s, 16) for s in sigs)
+            trans_b = b"".join(pad("Dry", 80) for _ in range(ns))
+            dims_b = b"".join(pad("uV" if i < 12 else "", 8) for i in range(ns))
+            pmin_b = b"".join(pad("-500" if i < 12 else "-1", 8) for i in range(ns))
+            pmax_b = b"".join(pad("500" if i < 12 else "1", 8) for i in range(ns))
+            dmin_b = b"".join(pad("-32768", 8) for _ in range(ns))
+            dmax_b = b"".join(pad("32767", 8) for _ in range(ns))
+            pref_b = b"".join(pad("DC-40Hz", 80) for _ in range(ns))
+            nsamp_b = b"".join(pad(str(fs if i < 12 else ann_samps), 8) for i in range(ns))
+            res_b = b"".join(pad("", 32) for _ in range(ns))
+
+            chunks = [main_hdr, labels_b, trans_b, dims_b, pmin_b, pmax_b, dmin_b, dmax_b, pref_b, nsamp_b, res_b]
+            for r in range(n_recs):
+                t_vec = r + np.arange(fs) / float(fs)
+                for ch in range(12):
+                    uv = 18.0 * np.sin(2.0 * math.pi * 10.0 * t_vec + ch * 0.15)
+                    dig = np.clip(np.round((uv + 500.0) / 1000.0 * 65535.0 - 32768.0), -32768, 32767).astype("<i2")
+                    chunks.append(dig.tobytes())
+                tal = f"+{r}\x14\x14\x00".encode("utf-8")
+                if r in (1, 3):
+                    tal += f"+{r}.25\x14STIM_EDF\x14\x00".encode("utf-8")
+                tal = tal.ljust(ann_samps * 2, b"\x00")[: ann_samps * 2]
+                chunks.append(tal)
+
+            edf_path.write_bytes(b"".join(chunks))
+            res = ejecutar_pipeline_eeg(edf_path, l_freq=1.0, h_freq=30.0, notch_hz=60.0, resample_hz=128.0, erp_patterns=["STIM_EDF"])
+            self.assertEqual(res["meta"]["channels"], list(BITBRAIN_12_CH))
+            self.assertEqual(res["meta"]["faa"]["pair"], "F4-F3")
+            self.assertGreaterEqual(res["meta"]["n_events"], 2)
+            self.assertIn("STIM_EDF", res["meta"]["unique_events"])
+            self.assertTrue(any(c["condicion"] == "STIM_EDF" for c in res["erp"]["conditions"]))
 
 
 class TestBelapIntegration(unittest.TestCase):

@@ -255,7 +255,7 @@ def iniciar_servidor(
                     orig = self.headers.get("X-File-Name") or "registro.xdf"
                     eid = secrets.token_hex(8)
                     ext = Path(orig).suffix.lower()
-                    if ext not in (".xdf", ".xdfz"):
+                    if ext not in (".xdf", ".xdfz", ".edf"):
                         ext = ".xdf"
                     dst = eeg_uploads / f"{eid}_{Path(orig).stem}{ext}"
                     guardar_stream(self, dst)

@@ -1,0 +1,46 @@
+name: Build Windows Portable Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Instalar dependencias de aplicación y pruebas
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Ejecutar suite formal BELAP
+        run: python -m unittest discover -s tests -v
+
+      - name: Construir paquete portable autocontenido
+        run: python scripts/build_portable_zip.py
+
+      - name: Subir artefacto portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeuroLab_BELAP_Portable
+          path: ../NeuroLab_BELAP_Portable.zip
+
+      - name: Publicar en GitHub Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ../NeuroLab_BELAP_Portable.zip
+          generate_release_notes: true

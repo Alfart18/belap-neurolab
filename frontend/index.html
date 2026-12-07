@@ -302,13 +302,13 @@
       <!-- ==================== MÓDULO 2: ANÁLISIS EEG (PREPROC + PSD + ERP N200/P300) ==================== -->
       <main id="view-eeg" class="view" hidden>
         <div class="eeg-grid">
-          <aside class="card">
+          <aside class="card" id="eegDropCard">
             <div class="card-head"><h3>Archivo y Parámetros EEG</h3></div>
 
-            <label class="field-lbl">Archivo XDF del laboratorio (.xdf / .xdfz)</label>
+            <label class="field-lbl">Archivo EEG (.xdf / .xdfz / .edf — o arrastra aquí)</label>
             <div class="row" style="margin-bottom:8px">
-              <button type="button" class="btn-sm btn-primary" id="eegPickFileBtn" style="flex:1">Seleccionar archivo .xdf</button>
-              <input type="file" id="eegFileInput" accept=".xdf,.xdfz" hidden>
+              <button type="button" class="btn-sm btn-primary" id="eegPickFileBtn" style="flex:1">Seleccionar .xdf / .edf</button>
+              <input type="file" id="eegFileInput" accept=".xdf,.xdfz,.edf" hidden>
             </div>
             <div class="muted mono" id="eegSelectedFileLbl" style="margin-bottom:10px;word-break:break-all">Ningún archivo seleccionado</div>
 

@@ -56,10 +56,7 @@
     } catch {}
   }
 
-  $('eegPickFileBtn').onclick = () => $('eegFileInput').click();
-
-  $('eegFileInput').onchange = async e => {
-    const f = e.target.files[0];
+  async function subirArchivoEeg(f) {
     if (!f) return;
     try {
       setEegStatus(`Cargando archivo '${f.name}'...`);
@@ -76,10 +73,28 @@
       $('eegRecSelect').value = '';
       setEegStatus(`Archivo '${out.file_name}' listo. Ajusta parámetros si lo deseas y pulsa Ejecutar.`);
     } catch (err) {
-      setEegStatus('Error subiendo archivo XDF: ' + err.message, true);
+      setEegStatus('Error subiendo archivo EEG: ' + err.message, true);
     }
+  }
+
+  $('eegPickFileBtn').onclick = () => $('eegFileInput').click();
+
+  $('eegFileInput').onchange = async e => {
+    await subirArchivoEeg(e.target.files[0]);
     e.target.value = '';
   };
+
+  const eegDropCard = $('eegDropCard');
+  if (eegDropCard) {
+    eegDropCard.ondragover = e => { e.preventDefault(); eegDropCard.style.outline = '2px dashed var(--primary)'; };
+    eegDropCard.ondragleave = () => { eegDropCard.style.outline = ''; };
+    eegDropCard.ondrop = async e => {
+      e.preventDefault();
+      eegDropCard.style.outline = '';
+      const f = e.dataTransfer?.files?.[0];
+      if (f) await subirArchivoEeg(f);
+    };
+  }
 
   $('eegRecSelect').onchange = () => {
     const val = $('eegRecSelect').value;
@@ -93,7 +108,7 @@
   // ==================== EJECUCIÓN DEL PIPELINE EEG ====================
   async function ejecutarAnalisisEeg() {
     if (!currentFileName || !currentSource) {
-      return setEegStatus('Selecciona primero un archivo .xdf o una grabación local.', true);
+      return setEegStatus('Selecciona primero un archivo .xdf / .edf o una grabación local.', true);
     }
     const btn = $('eegRunBtn');
     btn.disabled = true;
