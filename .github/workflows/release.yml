@@ -22,7 +22,7 @@ jobs:
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $v = $env:GITHUB_REF.Replace("refs/tags/v", "")
           } else {
-            $v = "2.1.1-dev"
+            $v = "2.2.0-dev"
           }
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 

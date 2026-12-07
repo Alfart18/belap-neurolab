@@ -127,6 +127,79 @@
         <!-- Fila superior: Estado de adaptadores BELAP -->
         <div id="adapterStatusStrip" class="kpi-strip" style="margin-bottom:14px"></div>
 
+        <!-- Gestor de Dispositivos HAL (Paridad SennsLite V2.0: 15 perfiles Bitbrain + Plugins + Simulador + PC Check) -->
+        <section class="card" id="halDeviceSection" style="margin-bottom:14px">
+          <div class="card-head">
+            <div>
+              <h3>Gestor de Dispositivos y Plugins Biométricos (Paridad SennsLite V2.0)</h3>
+              <span class="muted">15 perfiles oficiales Bitbrain + plugins Tobii Pro / LSL · Emparejamiento BT · Modo simulador opcional</span>
+            </div>
+            <div class="row" style="flex-wrap:wrap">
+              <button type="button" class="btn-sm btn-primary" id="halAddDevBtn">+ Añadir dispositivo</button>
+              <button type="button" class="btn-sm" id="halOpenBtBtn">Emparejar Bluetooth</button>
+              <button type="button" class="btn-sm" id="halPcCheckBtn">Verificar PC</button>
+              <button type="button" class="btn-sm" id="halSettingsToggleBtn">Ajustes red / teclas</button>
+            </div>
+          </div>
+
+          <div id="halPcCheckMsg" class="status-bar" style="margin:0 0 10px" hidden></div>
+
+          <div id="halSettingsPanel" style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-subtle);margin-bottom:10px" hidden>
+            <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+              <div>
+                <label class="field-lbl">Frecuencia de red eléctrica (Notch)</label>
+                <select id="cfgPowerLineSel">
+                  <option value="60">60 Hz (Perú / América / Japón)</option>
+                  <option value="50">50 Hz (Europa / Asia)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Modo de exportación CSV</label>
+                <select id="cfgCsvModeSel">
+                  <option value="full">CSV-Full (NaN en huecos + t0 común)</option>
+                  <option value="lite">CSV-Lite (sequenceNumber + timestamps)</option>
+                </select>
+              </div>
+            </div>
+            <label class="field-lbl">Atajos de teclado para marcadores en grabación (hasta 5 teclas únicas)</label>
+            <div id="cfgMarkersWrap" class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+            <div class="row" style="justify-content:flex-end">
+              <button type="button" class="btn-sm btn-primary" id="cfgSaveBtn">Guardar configuración</button>
+            </div>
+          </div>
+
+          <div class="ab-grid">
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Dispositivos configurados</strong>
+                <span class="muted" id="halDevCountLbl">0 equipos</span>
+              </div>
+              <div id="halDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
+            </div>
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12.5px">Modo Simulador de Pruebas (0 hardware requerido)</strong>
+                <span class="badge" id="halSimBadge">Apagado</span>
+              </div>
+              <div class="row" style="margin-bottom:6px">
+                <select id="halSimProfileSel" style="flex:1"></select>
+                <button type="button" class="btn-sm" id="halSimStartBtn">Iniciar simulador</button>
+                <button type="button" class="btn-sm btn-danger" id="halSimStopBtn" hidden>Detener</button>
+              </div>
+              <div id="halSimControls" style="font-size:12px" hidden>
+                <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px">
+                  <span class="muted">Probar calidad en canal 1:</span>
+                  <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
+                  <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
+                  <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
+                  <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
+                </div>
+                <div class="muted" id="halSimStatusTxt"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Fila superior: Mapa topográfico real 32ch / 12ch + Osciloscopio multipanel -->
         <div class="hw-grid">
           <section class="card headmap-box">
@@ -150,16 +223,38 @@
               <span class="badge" id="impSummaryBadge">Desconectado</span>
               <span class="muted" id="monStreamLabel">Calidad RMS µV · Sin stream</span>
             </div>
+            <div class="row" style="width:100%;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:10.5px;color:var(--muted)">
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#cbd5e1;margin-right:3px"></span>Sin señal</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a34a;margin-right:3px"></span>Óptima</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d97706;margin-right:3px"></span>Aceptable</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#dc2626;margin-right:3px"></span>Mala</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#334155;margin-right:3px"></span>Saturada</span>
+            </div>
           </section>
 
           <section class="card">
             <div class="card-head">
               <div>
                 <h3>Monitor Simultáneo de Señales en Tiempo Real</h3>
-                <span class="muted">Soporta hasta 3 streams simultáneos (EEG · Ring · Tobii) — 0 datos simulados</span>
+                <span class="muted">Hasta 3 streams simultáneos · Filtros visuales no destructivos (grabación cruda)</span>
               </div>
-              <div class="row">
+              <div class="row" style="flex-wrap:wrap">
                 <select id="scopeStreamSel" style="width:auto;padding:4px 8px;font-size:12px" hidden></select>
+                <select id="vfNotchSel" style="width:auto;padding:4px 8px;font-size:12px" title="Filtro Notch (solo visualización)">
+                  <option value="0">Notch: Off</option>
+                  <option value="60">Notch 60 Hz</option>
+                  <option value="50">Notch 50 Hz</option>
+                </select>
+                <select id="vfPassSel" style="width:auto;padding:4px 8px;font-size:12px" title="Filtro de banda (solo visualización)">
+                  <option value="none">Filtro: Crudo AC</option>
+                  <option value="bandpass">Pasa-banda 1–30 Hz</option>
+                  <option value="highpass">Pasa-altos 1 Hz</option>
+                  <option value="lowpass">Pasa-bajos 30 Hz</option>
+                </select>
+                <select id="vfOrderSel" style="width:auto;padding:4px 8px;font-size:12px" title="Orden de canales EEG">
+                  <option value="sensor">Orden: Sensor</option>
+                  <option value="anatomic">Orden: Anatómico</option>
+                </select>
                 <select id="scopePageSel" style="width:auto;padding:4px 8px;font-size:12px">
                   <option value="0">Canales 1 – 12</option>
                   <option value="12">Canales 13 – 24</option>
@@ -1093,8 +1188,54 @@
 
 <div id="hmTooltip" class="hm-tooltip" hidden></div>
 
+<!-- Modal Configuración de Dispositivo (Paridad SennsLite V2.0) -->
+<div id="halDeviceModal" class="drawer-backdrop" hidden>
+  <div class="card" style="width:min(540px,94vw);margin:auto;max-height:90vh;overflow:auto">
+    <div class="card-head">
+      <h3 id="hmModalTitle">Añadir dispositivo</h3>
+      <button type="button" class="btn-sm btn-ghost" id="hmCancelBtn">Cerrar</button>
+    </div>
+    <input type="hidden" id="hmUuidIn">
+    <label class="field-lbl">Modelo de equipo (15 Bitbrain + Tobii Pro)</label>
+    <select id="hmTypeSel" style="margin-bottom:8px"></select>
+    <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+      <div><label class="field-lbl">Nombre</label><input type="text" id="hmNameIn" placeholder="diadem_01"></div>
+      <div><label class="field-lbl">Serial (ID)</label><input type="text" id="hmSerialIn" placeholder="BBT-E12-AAB001"></div>
+    </div>
+    <div id="hmSerialSecRow" style="margin-bottom:8px" hidden>
+      <label class="field-lbl">Serial secundario (Amplificador 2 — 64 ch)</label>
+      <input type="text" id="hmSerialSecIn" placeholder="BBT-E32-AAB002">
+    </div>
+    <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+      <div><label class="field-lbl">Participante asignado</label><input type="text" id="hmParticipantIn" placeholder="P001"></div>
+      <div>
+        <label class="field-lbl">Orden visual de canales</label>
+        <select id="hmOrderSel">
+          <option value="anatomic">Anatómico (frontal → occipital)</option>
+          <option value="sensor">Por número de sensor</option>
+        </select>
+      </div>
+    </div>
+    <label class="field-lbl">Señales habilitadas</label>
+    <div id="hmSignalsWrap" class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:8px"></div>
+    <div id="hmLayoutRow" style="margin-bottom:8px" hidden>
+      <label class="field-lbl">Layout 10-10 personalizado (separado por comas)</label>
+      <textarea id="hmLayoutIn" style="min-height:56px;font-family:monospace;font-size:11.5px"></textarea>
+    </div>
+    <div class="row" style="gap:16px;margin-bottom:8px">
+      <label class="switch-row"><input type="checkbox" id="hmSdChk"> Respaldo tarjeta SD</label>
+      <label class="switch-row"><input type="checkbox" id="hmLslChk" checked> Emitir por LSL</label>
+    </div>
+    <div id="hmNotesLbl" class="muted" style="font-size:11.5px;margin-bottom:10px"></div>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="btn-sm btn-primary" id="hmSaveBtn">Guardar dispositivo</button>
+    </div>
+  </div>
+</div>
+
 <script src="js/app.js"></script>
 <script src="js/recorder.js"></script>
+<script src="js/senns_parity.js"></script>
 <script src="js/eeg_module.js"></script>
 <script src="js/ring_module.js"></script>
 <script src="js/studies_module.js"></script>

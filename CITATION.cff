@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use BELAP NeuroLab Desktop in academic research, please cite it using the metadata below."
 title: "BELAP NeuroLab Desktop: Multimodal LSL/XDF Acquisition, EEG/EDA/HRV Analysis, and Eye-Tracking Platform"
-version: 2.1.1
+version: 2.2.0
 date-released: 2026-12-07
 license: MIT
 repository-code: "https://github.com/Alfart18/belap-neurolab"

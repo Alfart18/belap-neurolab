@@ -30,7 +30,16 @@ if str(ROOT) not in sys.path:
 
 from backend.adapters.tobii_screen import cargar_tobii_screen_tsv
 from backend.biometrics import calcular_sennsmetrics_bloque
+from backend.edf_io import read_edf_as_xdf
 from backend.eeg_analysis import ejecutar_pipeline_eeg
+from backend.hal import (
+    BITBRAIN_DEVICE_CATALOG,
+    DeviceConfigStore,
+    check_pc_readiness,
+    get_full_catalog,
+    sort_channels_anatomic,
+    validate_device_signals,
+)
 from backend.hardware import (
     BITBRAIN_12_CH,
     BITBRAIN_32_CH,
@@ -42,6 +51,7 @@ from backend.liblsl_native import NativeLSL
 from backend.lsl_recorder import _detrend_ac
 from backend.repository import ResearchRepository
 from backend.ring_analysis import analizar_acelerometro, analizar_bvp, analizar_eda
+from backend.senns_export import export_senns_format
 from backend.server import iniciar_servidor
 from backend.sync_audit import auditar_sincronizacion_xdf
 from backend.xdf_io import XDFWriter, build_stream_header_xml
@@ -275,6 +285,82 @@ class TestBelapUnit(unittest.TestCase):
                 else:
                     os.environ.pop("NEUROLAB_DATA_DIR", None)
 
+    def test_sennslite_hal_catalog_and_rules(self):
+        self.assertEqual(len(BITBRAIN_DEVICE_CATALOG), 15)
+        full = get_full_catalog()
+        self.assertIn("bth_diadem_ec", full)
+        self.assertIn("bth_ring", full)
+        self.assertIn("versatile_plus_32", full)
+        self.assertIn("tobii_pro_spark", full)
+
+        with self.assertRaises(ValueError):
+            validate_device_signals("bth_diadem_ec", ["eeg", "photodiode", "din"])
+        with self.assertRaises(ValueError):
+            validate_device_signals("versatile_plus_32", ["eeg", "photodiode", "dio"])
+
+        chs = ["O1", "Fp1", "Pz", "F3"]
+        ordered = [chs[i] for i in sort_channels_anatomic(chs)]
+        self.assertEqual(ordered, ["Fp1", "F3", "Pz", "O1"])
+
+        with tempfile.TemporaryDirectory() as td:
+            store = DeviceConfigStore(Path(td))
+            with self.assertRaises(ValueError):
+                store.update_settings({"markers": [{"key": "Space", "label": "A"}, {"key": "Space", "label": "B"}]})
+            cfg = store.update_settings({"power_line_freq": 50, "csv_export_mode": "lite"})
+            self.assertEqual(cfg["power_line_freq"], 50)
+            self.assertEqual(cfg["csv_export_mode"], "lite")
+            dev = store.save_device({"device_type": "bth_diadem_ec", "name": "diadem_lab", "serial": "BBT-E12-001"})
+            self.assertEqual(dev["name"], "diadem_lab")
+
+        pc = check_pc_readiness()
+        self.assertIn("ok", pc)
+        self.assertIn("warnings", pc)
+
+    def test_sennslite_exporters_edf_csv_full_lite_roundtrip(self):
+        with tempfile.TemporaryDirectory(prefix="belap_exp_") as td:
+            tdp = Path(td)
+            xp = tdp / "senns_rec.xdf"
+            fs = 256.0
+            w = XDFWriter(xp)
+            w.write_stream_header(
+                1,
+                build_stream_header_xml("diadem_eeg", "EEG", 12, fs, "float32", "s_eeg", "host", list(BITBRAIN_12_CH)),
+            )
+            w.write_stream_header(
+                2,
+                build_stream_header_xml("Markers", "Markers", 1, 0.0, "string", "s_mk", "host", ["Marker"]),
+            )
+            # 2 s + hueco de 0.5 s + 2 s
+            ts_a = [100.0 + i / fs for i in range(int(2 * fs))]
+            ts_b = [102.5 + i / fs for i in range(int(2 * fs))]
+            ts_all = ts_a + ts_b
+            rows = [[18.0 * math.sin(2 * math.pi * 10.0 * (t - 100.0) + c * 0.2) for c in range(12)] for t in ts_all]
+            w.write_samples(1, "float32", rows, ts_all)
+            w.write_samples(2, "string", [["STIM_A"], ["STIM_A"]], [100.8, 103.0])
+            w.write_stream_footer(1, ts_all[0], ts_all[-1], len(ts_all), [])
+            w.write_stream_footer(2, 100.8, 103.0, 2, [])
+            w.close()
+
+            out_edf = export_senns_format(xp, tdp / "out", fmt="edf")
+            self.assertTrue((Path(out_edf["output_dir"]) / "info.json").is_file())
+            edf_f = Path(out_edf["output_dir"]) / "diadem_eeg.edf"
+            self.assertTrue(edf_f.is_file())
+            parsed = read_edf_as_xdf(edf_f)
+            self.assertEqual(parsed["streams"][0]["info"]["channel_count"], 13)  # 12 EEG + mask_eeg
+            res_eeg = ejecutar_pipeline_eeg(edf_f, l_freq=1.0, h_freq=30.0, notch_hz=60.0, resample_hz=128.0)
+            self.assertEqual(res_eeg["meta"]["n_channels"], 12)
+
+            out_full = export_senns_format(xp, tdp / "out", fmt="csv_full")
+            df_full = pd.read_csv(Path(out_full["output_dir"]) / "diadem_eeg.csv")
+            self.assertIn("ch1-AF7", df_full.columns)
+            self.assertGreater(int(df_full["ch1-AF7"].isna().sum()), 50)
+
+            out_lite = export_senns_format(xp, tdp / "out", fmt="csv_lite")
+            df_lite = pd.read_csv(Path(out_lite["output_dir"]) / "diadem_eeg.csv")
+            self.assertIn("sequenceNumber", df_lite.columns)
+            self.assertIn("timestampReception", df_lite.columns)
+            self.assertIn("timestamp", df_lite.columns)
+
 
 class TestBelapIntegration(unittest.TestCase):
     """Nivel 2: Integración HTTP, pipeline Tobii Spark y loopback LSL 1.18 en Windows."""
@@ -467,6 +553,57 @@ class TestBelapIntegration(unittest.TestCase):
                     stop_ev.set()
                     th.join(timeout=2.0)
                     out.close()
+            finally:
+                srv.recorder.shutdown()
+                srv.shutdown()
+                srv.server_close()
+                srv.sesiones.cleanup()
+
+    @unittest.skipUnless(IS_WIN64, "Loopback nativo requiere libs/lsl.dll en Windows 64-bit")
+    def test_hal_simulator_lsl_and_visual_filters_integration(self):
+        with tempfile.TemporaryDirectory(prefix="belap_sim_") as td:
+            srv, base_url = iniciar_servidor(destino=td, puerto=0, abrir=False, usar_token=True)
+            try:
+                _, raw_cat = _http_req(base_url + "api/hal/catalog")
+                cat = json.loads(raw_cat)
+                self.assertEqual(len(cat["bitbrain"]), 15)
+
+                _, raw_sim = _http_req(base_url + "api/hal/sim/start", "POST", {"device_type": "bth_diadem_ec", "name": "diadem_sim"})
+                sim_dev = json.loads(raw_sim)["device"]
+                time.sleep(0.45)
+
+                _, raw_ref = _http_req(base_url + "api/lsl/refresh", "POST", {"timeout": 1.0})
+                streams = {s["name"]: s for s in json.loads(raw_ref)["streams"]}
+                self.assertIn("SIM_diadem_sim_eeg", streams)
+                uid = streams["SIM_diadem_sim_eeg"]["uid"]
+
+                _http_req(base_url + "api/lsl/monitor/start", "POST", {"uid": uid, "exclusive": True})
+                time.sleep(0.85)
+                _, raw_w1 = _http_req(base_url + "api/lsl/live-waves")
+                w1 = json.loads(raw_w1)
+                # Debe excluir sequenceNumber (13 -> 12 canales EEG)
+                self.assertEqual(w1["channel_count"], 12)
+                self.assertEqual(w1["quality"][0]["status"], "ok")
+
+                # Degradar canal 0 a SATURATED (nivel 4) y activar orden anatómico + filtros visuales
+                _http_req(base_url + "api/hal/sim/quality", "POST", {
+                    "device_id": sim_dev["device_id"], "channel_index": 0, "level": 4,
+                })
+                _http_req(base_url + "api/lsl/visual-filters", "POST", {
+                    "enabled": True, "notch_enabled": True, "notch_hz": 60,
+                    "pass_enabled": True, "pass_mode": "bandpass", "low_hz": 1.0, "high_hz": 30.0,
+                    "channel_order": "anatomic",
+                })
+                time.sleep(0.95)
+                _, raw_w2 = _http_req(base_url + "api/lsl/live-waves")
+                w2 = json.loads(raw_w2)
+                self.assertEqual(w2["channels"][0], "Fp1")
+                q_by_lbl = {q["label"]: q for q in w2["quality"]}
+                self.assertEqual(q_by_lbl["AF7"]["status"], "saturated")
+                self.assertEqual(q_by_lbl["AF7"]["level"], 4)
+
+                _http_req(base_url + "api/lsl/monitor/stop", "POST", {})
+                _http_req(base_url + "api/hal/sim/stop", "POST", {})
             finally:
                 srv.recorder.shutdown()
                 srv.shutdown()

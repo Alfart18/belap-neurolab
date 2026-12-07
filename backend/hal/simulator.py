@@ -1,0 +1,332 @@
+"""Simulador realista no bloqueante para todos los perfiles Bitbrain (paridad bbtsimunit.dll).
+
+IMPORTANTE:
+- Está APAGADO por defecto; solo se activa explícitamente cuando el usuario enciende el Modo Simulador.
+- Publica outlets LSL reales (cuando libs/lsl.dll está disponible) con el esquema oficial de SennsLite V2.0
+  (<name>_eeg, <name>_signal, <name>_imu, {deviceID}_quality) + canal n+1 sequenceNumber, permitiendo
+  probar pantallas, impedancias interactivas, filtros visuales, grabación XDF y exportación EDF+/CSV sin cascos físicos.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from threading import Event, Lock, Thread
+import time
+from typing import Any
+
+import numpy as np
+
+from ..liblsl_native import NativeLSL
+from .catalog import get_full_catalog
+from .interfaces import DeviceProfile, IBiometricDevice, QualityLevel
+
+
+class SimulatedBiometricDevice(IBiometricDevice):
+    """Instancia de simulación en tiempo real para cualquier perfil de catálogo."""
+
+    def __init__(
+        self,
+        dev_id: str,
+        profile: DeviceProfile,
+        name: str,
+        signals: list[str] | None = None,
+        layout: list[str] | None = None,
+        power_line_hz: int = 60,
+        lsl_engine: NativeLSL | None = None,
+    ):
+        self._id = dev_id
+        self._profile = profile
+        self._name = name or profile.display_name
+        self._signals = signals or list(profile.default_signals)
+        self._layout = layout or list(profile.default_layout)
+        self._power_line_hz = float(power_line_hz)
+        self._lsl = lsl_engine
+
+        self._lock = Lock()
+        self._stop_ev = Event()
+        self._thread: Thread | None = None
+        self._outlets: list[Any] = []
+        self._connected = False
+        self._streaming = False
+        self._battery_pct = 92
+
+        primary_spec = profile.signals[0]
+        self._n_primary = len(self._layout) if self._layout else primary_spec.channels
+        self._channel_quality: list[int] = [int(QualityLevel.OPTIMAL)] * self._n_primary
+
+    @property
+    def device_id(self) -> str:
+        return self._id
+
+    @property
+    def profile(self) -> DeviceProfile:
+        return self._profile
+
+    def set_channel_quality(self, ch_index: int, level: int) -> None:
+        lvl = max(0, min(4, int(level)))
+        with self._lock:
+            if 0 <= ch_index < len(self._channel_quality):
+                self._channel_quality[ch_index] = lvl
+
+    def connect(self) -> bool:
+        self._connected = True
+        return True
+
+    def disconnect(self) -> None:
+        self.stop_streaming()
+        self._connected = False
+
+    def start_streaming(self) -> None:
+        if self._streaming:
+            return
+        self._stop_ev.clear()
+        self._streaming = True
+        self._connected = True
+
+        # Crear outlets LSL oficiales siguiendo convención SennsLite V2.0
+        primary_spec = self._profile.signals[0]
+        stream_suffix = primary_spec.lsl_suffix
+        stream_name = f"SIM_{self._name}{stream_suffix}"
+        stream_type = "EEG" if self._profile.category == "eeg" else (
+            "Biosignal" if self._profile.category == "biosignal" else "Gaze"
+        )
+        # Incluir canal extra n+1 = sequenceNumber para paridad con SennsLite V2.0 en EEG/Ring
+        include_seq = self._profile.vendor == "Bitbrain"
+        n_lsl_ch = self._n_primary + (1 if include_seq else 0)
+        srate = float(primary_spec.srate_hz)
+        block_n = max(1, int(primary_spec.samples_per_block))
+
+        main_outlet = None
+        qual_outlet = None
+        if self._lsl is not None:
+            try:
+                labels = list(self._layout[: self._n_primary])
+                if len(labels) < self._n_primary:
+                    labels.extend(f"Ch{i + 1}" for i in range(len(labels), self._n_primary))
+                if include_seq:
+                    labels.append("sequenceNumber")
+                main_outlet = self._lsl.create_outlet(
+                    name=stream_name,
+                    stype=stream_type,
+                    channel_count=n_lsl_ch,
+                    nominal_srate=srate,
+                    channel_format="float32",
+                    source_id=f"belap_sim_{self._id}_{primary_spec.signal_id}",
+                )
+                self._outlets.append(main_outlet)
+            except Exception:
+                main_outlet = None
+
+            if self._profile.category in ("eeg", "biosignal") and self._profile.device_type != "bth_biosensing":
+                try:
+                    q_n = 3 if self._profile.device_type == "bth_ring" else self._n_primary
+                    qual_outlet = self._lsl.create_outlet(
+                        name=f"{self._name}_quality",
+                        stype="Markers",
+                        channel_count=q_n,
+                        nominal_srate=1.0,
+                        channel_format="float32",
+                        source_id=f"belap_sim_{self._id}_quality",
+                    )
+                    self._outlets.append(qual_outlet)
+                except Exception:
+                    qual_outlet = None
+
+        def worker():
+            t = 0.0
+            dt = 1.0 / srate
+            seq = 0
+            rng = np.random.default_rng(abs(hash(self._id)) % (2**32))
+            last_q_push = 0.0
+            try:
+                while not self._stop_ev.is_set():
+                    with self._lock:
+                        q_snap = list(self._channel_quality)
+
+                    for _ in range(block_n):
+                        row = self._synthesize_sample(t, q_snap, rng)
+                        if include_seq:
+                            row.append(float(seq))
+                        if main_outlet is not None:
+                            main_outlet.push_floats(row)
+                        t += dt
+
+                    seq += 1
+                    now = time.monotonic()
+                    if qual_outlet is not None and (now - last_q_push) >= 1.0:
+                        q_vec = [float(v) for v in (q_snap[:3] if self._profile.device_type == "bth_ring" else q_snap)]
+                        qual_outlet.push_floats(q_vec)
+                        last_q_push = now
+
+                    sleep_s = block_n * dt
+                    self._stop_ev.wait(timeout=max(0.005, sleep_s))
+            finally:
+                for out in self._outlets:
+                    try:
+                        out.close()
+                    except Exception:
+                        pass
+                self._outlets.clear()
+
+        self._thread = Thread(target=worker, daemon=True)
+        self._thread.start()
+
+    def _synthesize_sample(self, t: float, q_levels: list[int], rng: np.random.Generator) -> list[float]:
+        if self._profile.device_type == "bth_ring":
+            ph = t % 8.0
+            eda = 4.2 + 0.02 * math.sin(2 * math.pi * 0.08 * t) + 0.55 * math.exp(-0.5 * ((ph - 2.5) / 0.6) ** 2)
+            bvp = 28.0 * math.sin(2 * math.pi * 1.2 * t) + 8.0 * math.sin(2 * math.pi * 2.4 * t + 0.5)
+            ax, ay, az = float(rng.normal(0.0, 0.02)), float(rng.normal(0.0, 0.02)), 1.0 + float(rng.normal(0.0, 0.02))
+            if q_levels[0] == QualityLevel.SATURATED:
+                eda = 99.9
+            elif q_levels[0] == QualityLevel.BAD:
+                eda += float(rng.normal(0.0, 1.2))
+            if len(q_levels) > 2 and q_levels[2] == QualityLevel.BAD:
+                az += 0.9 * math.sin(2 * math.pi * 3.5 * t)
+            return [eda, bvp, ax, ay, az]
+
+        if self._profile.category == "eye_tracking":
+            gx = 0.5 + 0.25 * math.sin(2 * math.pi * 0.22 * t)
+            gy = 0.5 + 0.18 * math.cos(2 * math.pi * 0.17 * t)
+            pl = 3.4 + 0.2 * math.sin(2 * math.pi * 0.12 * t)
+            pr = pl + float(rng.normal(0.0, 0.03))
+            return [gx, gy, pl, pr, 1.0, 1.0][: self._n_primary]
+
+        # EEG realista (10 Hz Alpha posterior + 18 Hz Beta + parpadeo frontal + offset DC realista)
+        blink = 55.0 * math.exp(-0.5 * (((t % 4.5) - 1.5) / 0.09) ** 2)
+        hum = math.sin(2 * math.pi * self._power_line_hz * t)
+        vals: list[float] = []
+        for ci in range(self._n_primary):
+            lbl = self._layout[ci] if ci < len(self._layout) else f"Ch{ci + 1}"
+            q = q_levels[ci] if ci < len(q_levels) else QualityLevel.OPTIMAL
+            if q == QualityLevel.NO_MEASUREMENT:
+                vals.append(0.0)
+                continue
+            if q == QualityLevel.SATURATED:
+                # Señal saturada/recortada en rieles ±3000 uV (nivel 4 SennsLite)
+                vals.append(3000.0 if math.sin(2.0 * math.pi * 2.5 * t + ci) >= 0 else -3000.0)
+                continue
+
+            is_occ = lbl.startswith(("O", "PO", "P"))
+            is_front = lbl.startswith(("Fp", "AF"))
+            alpha = (22.0 if is_occ else 10.0) * math.sin(2 * math.pi * 10.2 * t + ci * 0.25)
+            beta = 5.5 * math.sin(2 * math.pi * 18.5 * t + ci * 0.4)
+            theta = 6.0 * math.sin(2 * math.pi * 6.0 * t + ci * 0.15)
+            sig = alpha + beta + theta + (blink if is_front else 0.0) + float(rng.normal(0.0, 3.0))
+
+            if q == QualityLevel.FAIR:
+                sig += 35.0 * hum + float(rng.normal(0.0, 22.0))
+            elif q == QualityLevel.BAD:
+                sig += 140.0 * hum + float(rng.normal(0.0, 95.0))
+            else:
+                sig += 2.0 * hum
+
+            # Offset DC suave típico de electrodos secos Bitbrain Diadem
+            if self._profile.device_type in ("bth_diadem_ec", "bth_diadem_b", "bth_motor_cap"):
+                sig += 12000.0 + 4.0 * t
+            vals.append(float(sig))
+        return vals
+
+    def stop_streaming(self) -> None:
+        self._stop_ev.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        self._streaming = False
+
+    def get_quality(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "index": i,
+                    "label": self._layout[i] if i < len(self._layout) else f"Ch{i + 1}",
+                    "level": int(q),
+                }
+                for i, q in enumerate(self._channel_quality)
+            ]
+
+    def get_status(self) -> dict[str, Any]:
+        return {
+            "device_id": self._id,
+            "device_type": self._profile.device_type,
+            "display_name": self._profile.display_name,
+            "name": self._name,
+            "connected": self._connected,
+            "streaming": self._streaming,
+            "simulated": True,
+            "battery_pct": self._battery_pct,
+            "channels": list(self._layout[: self._n_primary]),
+            "quality": self.get_quality(),
+        }
+
+
+class BitbrainSimulatorManager:
+    """Administra dispositivos simulados activos de forma aislada y bajo demanda explícita."""
+
+    def __init__(self, libs_dir: Path | None = None):
+        self._lock = Lock()
+        self._devices: dict[str, SimulatedBiometricDevice] = {}
+        self._lsl: NativeLSL | None = None
+        if libs_dir is not None:
+            dll = Path(libs_dir) / "lsl.dll"
+            if dll.is_file():
+                try:
+                    self._lsl = NativeLSL(dll)
+                except Exception:
+                    self._lsl = None
+
+    def start_device(
+        self,
+        device_type: str,
+        name: str = "",
+        layout: list[str] | None = None,
+        power_line_hz: int = 60,
+    ) -> dict[str, Any]:
+        cat = get_full_catalog()
+        if device_type not in cat:
+            raise ValueError(f"Tipo de dispositivo no válido para simulación: {device_type}")
+        prof = cat[device_type]
+        dev_id = f"sim_{device_type}"
+        with self._lock:
+            prev = self._devices.pop(dev_id, None)
+        if prev is not None:
+            prev.disconnect()
+
+        sim = SimulatedBiometricDevice(
+            dev_id=dev_id,
+            profile=prof,
+            name=name or prof.device_type,
+            layout=layout,
+            power_line_hz=power_line_hz,
+            lsl_engine=self._lsl,
+        )
+        sim.connect()
+        sim.start_streaming()
+        with self._lock:
+            self._devices[dev_id] = sim
+        return sim.get_status()
+
+    def set_quality(self, device_id: str, channel_index: int, level: int) -> dict[str, Any]:
+        with self._lock:
+            sim = self._devices.get(device_id)
+        if sim is None:
+            raise ValueError(f"Dispositivo simulado no encontrado: {device_id}")
+        sim.set_channel_quality(channel_index, level)
+        return sim.get_status()
+
+    def stop_device(self, device_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if device_id is None:
+                items = list(self._devices.values())
+                self._devices.clear()
+            else:
+                d = self._devices.pop(device_id, None)
+                items = [d] if d is not None else []
+        for sim in items:
+            sim.disconnect()
+        return self.list_status()
+
+    def list_status(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [d.get_status() for d in self._devices.values()]

@@ -153,15 +153,18 @@
         nMatched++;
         if (q.status === 'ok') {
           nOk++; fill = '#dcfce7'; stroke = '#15803d'; txtFill = '#14532d';
-          tip = `${ch}: Señal válida (${q.rms_uv} µV RMS — no impedancia kΩ)`;
+          tip = `${ch}: Óptima (nivel 1 · ${q.rms_uv} µV RMS)`;
         } else if (q.status === 'warn') {
           fill = '#fef3c7'; stroke = '#d97706'; txtFill = '#78350f';
-          tip = `${ch}: Ruido elevado (${q.rms_uv} µV RMS)`;
+          tip = `${ch}: Aceptable / ruido moderado (nivel 2 · ${q.rms_uv} µV RMS)`;
+        } else if (q.status === 'saturated') {
+          nBad++; fill = '#334155'; stroke = '#0f172a'; txtFill = '#f8fafc';
+          tip = `${ch}: Señal saturada (nivel 4 · ${q.rms_uv} µV RMS)`;
         } else if (q.status === 'bad') {
           nBad++; fill = '#fee2e2'; stroke = '#dc2626'; txtFill = '#7f1d1d';
-          tip = `${ch}: Plano / saturado (${q.rms_uv != null ? q.rms_uv + ' µV' : 'NaN'})`;
+          tip = `${ch}: Mala / plana (nivel 3 · ${q.rms_uv != null ? q.rms_uv + ' µV' : 'NaN'})`;
         } else {
-          tip = `${ch}: Esperando muestras...`;
+          tip = `${ch}: Sin medición aún (nivel 0)`;
         }
       }
 
@@ -673,7 +676,17 @@
           } finally { btnAttach.disabled = false; }
         };
 
-        acts.append(btnEeg, btnRing, btnSync, btnRes, btnAttach);
+        const btnEdf = document.createElement('button');
+        btnEdf.type = 'button'; btnEdf.className = 'btn-sm'; btnEdf.textContent = 'EDF+';
+        btnEdf.title = 'Exportar en formato EDF+ compatible con SennsLite V2.0';
+        btnEdf.onclick = () => window.Studio.exportarFormatoSenns?.(rec.file_name, 'edf', btnEdf);
+
+        const btnCsv = document.createElement('button');
+        btnCsv.type = 'button'; btnCsv.className = 'btn-sm'; btnCsv.textContent = 'CSV';
+        btnCsv.title = 'Exportar en formato CSV-Full / CSV-Lite + info.json';
+        btnCsv.onclick = () => window.Studio.exportarFormatoSenns?.(rec.file_name, '', btnCsv);
+
+        acts.append(btnEeg, btnRing, btnSync, btnEdf, btnCsv, btnRes, btnAttach);
         item.append(acts);
         list.append(item);
       });
@@ -900,6 +913,11 @@
       }, 220);
     }
   }
+
+  window.Studio.refrescarStreamsLsl = refrescarStreamsLsl;
+  window.Studio.enviarMarcador = enviarMarcador;
+  window.Studio.isRecording = () => isRecording;
+  window.Studio.setRecStatus = setRecStatus;
 
   window.Studio.onEnterRecorder = async () => {
     actualizarPreviewBids();

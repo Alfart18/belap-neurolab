@@ -25,11 +25,20 @@ from .batch_runner import procesar_item_lote
 from .eeg_analysis import ejecutar_pipeline_eeg, exportar_eeg_excel
 from .experiments import ExperimentManager
 from .exporter import consolidar_lote, exportar, listar_historial
+from .hal import (
+    BITBRAIN_DEVICE_CATALOG,
+    EXTERNAL_PLUGIN_CATALOG,
+    BitbrainSimulatorManager,
+    DeviceConfigStore,
+    check_pc_readiness,
+    open_windows_bluetooth_settings,
+)
 from .hardware import check_tobii_g3_network, scan_windows_hardware
 from .lsl_recorder import RealLSLRecorder
 from .parser import cargar, extraer_preview, leer_metadatos
 from .repository import ResearchRepository
 from .ring_analysis import ejecutar_pipeline_ring, exportar_ring_excel
+from .senns_export import export_senns_format
 from .sync_audit import auditar_sincronizacion_xdf
 from .xdf_fusion import estimar_offset_xdf, exportar_xdf_solo, extraer_datos_tobii_desde_xdf
 from .xdf_io import read_xdf, summarize_xdf
@@ -75,8 +84,13 @@ def iniciar_servidor(
     eeg_export_dir.mkdir(parents=True, exist_ok=True)
     ring_export_dir = salida / "exportaciones_ring"
     ring_export_dir.mkdir(parents=True, exist_ok=True)
+    senns_export_dir = salida / "exportaciones_senns"
+    senns_export_dir.mkdir(parents=True, exist_ok=True)
 
     recorder = RealLSLRecorder(salida / "grabaciones_xdf", dll_path=proyecto_dir / "libs" / "lsl.dll")
+    config_store = DeviceConfigStore(salida)
+    recorder.set_visual_filters({"notch_hz": config_store.get_all().get("power_line_freq", 60)})
+    sim_mgr = BitbrainSimulatorManager(libs_dir=proyecto_dir / "libs")
     exp_mgr = ExperimentManager(salida)
     repo = ResearchRepository(salida)
     adapters = AdapterRegistry()
@@ -182,6 +196,24 @@ def iniciar_servidor(
             if p == ["api", "lsl", "recordings"]:
                 return self.json_resp({"items": recorder.list_recordings(), "carpeta": str(recorder.recordings_dir)})
 
+            if len(p) == 4 and p[:3] == ["api", "lsl", "exports"]:
+                ef = (senns_export_dir / p[3]).resolve()
+                if senns_export_dir in ef.parents and ef.is_file():
+                    return self.servir_archivo(ef)
+                return self.respuesta("Archivo de exportación no encontrado.", codigo=404)
+
+            if p == ["api", "hal", "catalog"]:
+                return self.json_resp({
+                    "bitbrain": [v.to_dict() for v in BITBRAIN_DEVICE_CATALOG.values()],
+                    "external": [v.to_dict() for v in EXTERNAL_PLUGIN_CATALOG.values()],
+                    "config": config_store.get_all(),
+                    "simulated": sim_mgr.list_status(),
+                    "visual_filters": recorder.get_visual_filters(),
+                })
+
+            if p == ["api", "hal", "sim", "status"]:
+                return self.json_resp({"items": sim_mgr.list_status()})
+
             if len(p) == 4 and p[:3] == ["api", "lsl", "recordings"]:
                 rec_f = (recorder.recordings_dir / p[3]).resolve()
                 if recorder.recordings_dir in rec_f.parents and rec_f.is_file():
@@ -266,6 +298,50 @@ def iniciar_servidor(
                 clen = int(self.headers.get("Content-Length", "0"))
                 req = json.loads(self.rfile.read(clen)) if clen > 0 else {}
                 return self.json_resp(check_tobii_g3_network(req.get("host", "192.168.75.51")))
+
+            # ---- HAL SennsLite V2.0 (Catálogo, Configuración, PC Check, Bluetooth y Simulador) ----
+            if len(p) >= 3 and p[0] == "api" and p[1] == "hal" and self.command == "POST":
+                clen = int(self.headers.get("Content-Length", "0"))
+                req_json = json.loads(self.rfile.read(clen)) if clen > 0 else {}
+
+                if p[2] == "config":
+                    cfg = config_store.update_settings(req_json)
+                    recorder.set_visual_filters({"notch_hz": cfg.get("power_line_freq", 60)})
+                    return self.json_resp({"ok": True, "config": cfg})
+
+                if p[2] == "devices" and len(p) == 4 and p[3] == "save":
+                    dev = config_store.save_device(req_json)
+                    return self.json_resp({"ok": True, "device": dev, "config": config_store.get_all()})
+
+                if p[2] == "devices" and len(p) == 4 and p[3] == "delete":
+                    devs = config_store.delete_device(str(req_json.get("uuid") or ""))
+                    return self.json_resp({"ok": True, "devices": devs, "config": config_store.get_all()})
+
+                if p[2] == "pc-check":
+                    return self.json_resp(check_pc_readiness(strict_sleep_device=bool(req_json.get("strict_sleep_device", False))))
+
+                if p[2] == "bt-settings":
+                    return self.json_resp(open_windows_bluetooth_settings())
+
+                if p[2] == "sim" and len(p) == 4:
+                    if p[3] == "start":
+                        st = sim_mgr.start_device(
+                            device_type=str(req_json.get("device_type") or "bth_diadem_ec"),
+                            name=str(req_json.get("name") or ""),
+                            layout=req_json.get("layout") or None,
+                            power_line_hz=int(config_store.get_all().get("power_line_freq", 60)),
+                        )
+                        return self.json_resp({"ok": True, "device": st, "simulated": sim_mgr.list_status()})
+                    if p[3] == "stop":
+                        rem = sim_mgr.stop_device(req_json.get("device_id") or None)
+                        return self.json_resp({"ok": True, "simulated": rem})
+                    if p[3] == "quality":
+                        st = sim_mgr.set_quality(
+                            str(req_json.get("device_id") or ""),
+                            int(req_json.get("channel_index", 0)),
+                            int(req_json.get("level", 1)),
+                        )
+                        return self.json_resp({"ok": True, "device": st, "simulated": sim_mgr.list_status()})
 
             # ---- Análisis EEG (Preprocesamiento + PSD + ERP N200/P300) ----
             if len(p) >= 3 and p[0] == "api" and p[1] == "eeg":
@@ -487,6 +563,24 @@ def iniciar_servidor(
                     ev = recorder.inject_marker(req_json.get("label", ""))
                     return self.json_resp({"ok": True, "marker": ev})
 
+                if p[2] == "visual-filters":
+                    vf = recorder.set_visual_filters(req_json)
+                    return self.json_resp({"ok": True, "visual_filters": vf})
+
+                if p[2] == "export-format":
+                    fname = str(req_json.get("file_name") or "")
+                    src = (recorder.recordings_dir / fname).resolve()
+                    if recorder.recordings_dir not in src.parents or not src.is_file():
+                        raise ValueError(f"Grabación XDF no encontrada: {fname}")
+                    fmt = str(req_json.get("format") or config_store.get_all().get("csv_export_mode", "full"))
+                    if fmt == "full":
+                        fmt = "csv_full"
+                    elif fmt == "lite":
+                        fmt = "csv_lite"
+                    out = export_senns_format(src, senns_export_dir, fmt=fmt)
+                    out["download_url"] = f"api/lsl/exports/{out['zip_name']}"
+                    return self.json_resp(out)
+
                 if p[2] == "attach":
                     fname = str(req_json.get("file_name") or "")
                     src = (recorder.recordings_dir / fname).resolve()
@@ -697,9 +791,19 @@ def iniciar_servidor(
 
         do_PUT = do_POST
 
-    servidor = ThreadingHTTPServer(("127.0.0.1", puerto), NeuroLabHandler)
+    class _NeuroLabHTTPServer(ThreadingHTTPServer):
+        def server_close(self):
+            try:
+                sim_mgr.stop_device()
+            except Exception:
+                pass
+            super().server_close()
+
+    servidor = _NeuroLabHTTPServer(("127.0.0.1", puerto), NeuroLabHandler)
     servidor.sesiones = sesiones
     servidor.recorder = recorder
+    servidor.sim_mgr = sim_mgr
+    servidor.config_store = config_store
     servidor.client_seen = False
     servidor.client_closed = False
     servidor.last_client_ping = 0.0

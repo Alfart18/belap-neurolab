@@ -20,6 +20,8 @@ import numpy as np
 
 from .adapters.bitbrain_lsl import classify_bitbrain_stream
 from .adapters.tobii_screen import classify_tobii_stream
+from .eeg_analysis import _zero_phase_bandpass_notch
+from .hal.catalog import sort_channels_anatomic
 from .hardware import BITBRAIN_12_CH, BITBRAIN_32_CH, BITBRAIN_RING_CH, check_labrecorder_rcs
 from .liblsl_native import NativeLSL
 from .xdf_io import XDFWriter, build_stream_header_xml
@@ -78,6 +80,18 @@ class RealLSLRecorder:
 
         # Monitores simultáneos en vivo: uid -> estado dict
         self._monitors: dict[str, dict] = {}
+        # Filtros de visualización en vivo (no alteran nunca la grabación cruda XDF)
+        self._visual_filters: dict = {
+            "enabled": True,
+            "notch_enabled": False,
+            "notch_hz": 60.0,
+            "pass_enabled": False,
+            "pass_mode": "bandpass",  # bandpass | highpass | lowpass | none
+            "low_hz": 1.0,
+            "high_hz": 30.0,
+            "channel_order": "sensor",  # sensor | anatomic
+            "ikon_reref": "none",       # none | A1 | A2
+        }
 
         # Estado de grabación activa en disco (.xdf / .xdfz)
         self._recording = False
@@ -144,12 +158,20 @@ class RealLSLRecorder:
         modality = meta.get("modality", "other")
 
         if all(l.startswith("Ch") for l in labels):
-            if modality == "ring" and nch <= len(BITBRAIN_RING_CH):
+            if modality == "ring" and nch in (5, 6):
+                labels = list(BITBRAIN_RING_CH) + (["sequenceNumber"] if nch == 6 else [])
+            elif modality == "ring" and nch < len(BITBRAIN_RING_CH):
                 labels = list(BITBRAIN_RING_CH[:nch])
-            elif modality == "eeg" and nch >= 32:
-                labels = BITBRAIN_32_CH + labels[32:]
-            elif modality == "eeg" and nch == 12:
-                labels = list(BITBRAIN_12_CH)
+            elif modality == "eeg" and nch in (32, 33):
+                labels = list(BITBRAIN_32_CH) + (["sequenceNumber"] if nch == 33 else [])
+            elif modality == "eeg" and nch > 33:
+                labels = list(BITBRAIN_32_CH) + labels[32:]
+            elif modality == "eeg" and nch in (12, 13):
+                labels = list(BITBRAIN_12_CH) + (["sequenceNumber"] if nch == 13 else [])
+
+        has_seq_ch = bool(labels and labels[-1].lower() == "sequencenumber")
+        disp_nch = nch - 1 if has_seq_ch else nch
+        disp_labels = labels[:disp_nch]
 
         stop_ev = Event()
         mon = {
@@ -160,9 +182,10 @@ class RealLSLRecorder:
             "model_id": meta.get("model_id", "generic_lsl"),
             "model_name": meta.get("model_name", meta["name"]),
             "srate": float(meta["nominal_srate"]),
-            "channels": labels,
-            "waves": [deque(maxlen=220) for _ in range(nch)],
-            "quality": [{"label": lbl, "status": "wait", "rms_uv": None} for lbl in labels],
+            "has_seq_channel": has_seq_ch,
+            "channels": disp_labels,
+            "waves": [deque(maxlen=256) for _ in range(disp_nch)],
+            "quality": [{"label": lbl, "status": "wait", "level": 0, "rms_uv": None} for lbl in disp_labels],
             "stop_ev": stop_ev,
             "thread": None,
             "samples_total": 0,
@@ -199,41 +222,49 @@ class RealLSLRecorder:
                                 mon["last_ts"] = prev_t
 
                             for row in samples[::step]:
-                                for ci in range(min(nch, len(row))):
+                                for ci in range(min(disp_nch, len(row))):
                                     try:
                                         mon["waves"][ci].append(float(row[ci]))
                                     except Exception:
                                         pass
 
-                            # Evaluar calidad real por canal (RMS uV en EEG; validez finita en Ring/Tobii)
-                            for ci in range(nch):
+                            # Evaluar calidad real de 5 niveles por canal (paridad SennsLite V2.0)
+                            for ci in range(disp_nch):
                                 buf = list(mon["waves"][ci])
                                 if len(buf) < 12:
                                     continue
                                 arr = np.asarray(buf[-64:], dtype=np.float64)
                                 if not np.all(np.isfinite(arr)):
-                                    mon["quality"][ci] = {"label": labels[ci], "status": "bad", "rms_uv": None}
+                                    mon["quality"][ci] = {"label": disp_labels[ci], "status": "bad", "level": 3, "rms_uv": None}
                                     continue
                                 if modality == "eeg":
                                     arr_eval = _detrend_ac(arr)
                                     sd = float(np.std(arr_eval))
-                                    sd_uv = sd * 1e6 if sd < 0.01 else sd
-                                    if sd_uv < 0.25 or sd_uv > 250.0:
-                                        status = "bad"
-                                    elif sd_uv > 95.0:
-                                        status = "warn"
+                                    pk = float(np.max(np.abs(arr_eval)))
+                                    scale = 1e6 if sd < 0.01 and pk < 0.05 else 1.0
+                                    sd_uv = sd * scale
+                                    pk_uv = pk * scale
+                                    if pk_uv >= 1500.0 or sd_uv > 400.0:
+                                        status, level = "saturated", 4
+                                    elif sd_uv < 0.25 or sd_uv > 160.0:
+                                        status, level = "bad", 3
+                                    elif sd_uv > 75.0:
+                                        status, level = "warn", 2
                                     else:
-                                        status = "ok"
+                                        status, level = "ok", 1
                                     mon["quality"][ci] = {
-                                        "label": labels[ci],
+                                        "label": disp_labels[ci],
                                         "status": status,
+                                        "level": level,
                                         "rms_uv": round(sd_uv, 1),
                                     }
                                 else:
                                     sd = float(np.std(arr))
+                                    st_s, lv = ("ok", 1) if sd > 1e-9 else ("warn", 2)
                                     mon["quality"][ci] = {
-                                        "label": labels[ci],
-                                        "status": "ok" if sd > 1e-9 else "warn",
+                                        "label": disp_labels[ci],
+                                        "status": st_s,
+                                        "level": lv,
                                         "rms_uv": round(float(arr[-1]), 3),
                                     }
 
@@ -268,8 +299,65 @@ class RealLSLRecorder:
         for t in to_join:
             t.join(timeout=1.5)
 
+    def set_visual_filters(self, cfg: dict) -> dict:
+        with self._lock:
+            for k in ("enabled", "notch_enabled", "pass_enabled"):
+                if k in cfg:
+                    self._visual_filters[k] = bool(cfg[k])
+            if "notch_hz" in cfg:
+                self._visual_filters["notch_hz"] = float(cfg["notch_hz"] or 60.0)
+            if "pass_mode" in cfg and cfg["pass_mode"] in ("bandpass", "highpass", "lowpass", "none"):
+                self._visual_filters["pass_mode"] = str(cfg["pass_mode"])
+            if "low_hz" in cfg:
+                self._visual_filters["low_hz"] = max(0.0, float(cfg["low_hz"] or 0.0))
+            if "high_hz" in cfg:
+                self._visual_filters["high_hz"] = max(0.0, float(cfg["high_hz"] or 0.0))
+            if "channel_order" in cfg and cfg["channel_order"] in ("sensor", "anatomic"):
+                self._visual_filters["channel_order"] = str(cfg["channel_order"])
+            if "ikon_reref" in cfg and cfg["ikon_reref"] in ("none", "A1", "A2"):
+                self._visual_filters["ikon_reref"] = str(cfg["ikon_reref"])
+            return dict(self._visual_filters)
+
+    def get_visual_filters(self) -> dict:
+        with self._lock:
+            return dict(self._visual_filters)
+
     def _serialize_monitor(self, mon: dict) -> dict:
         age = round(max(0.0, time.perf_counter() - mon["last_wall"]), 2)
+        vf = dict(self._visual_filters)
+        ch_names = list(mon["channels"])
+        order = (
+            sort_channels_anatomic(ch_names)
+            if (mon["modality"] == "eeg" and vf.get("channel_order") == "anatomic")
+            else list(range(len(ch_names)))
+        )
+
+        # Frecuencia efectiva del buffer diezmado para filtros visuales en vivo
+        srate_nom = float(mon["srate"] or 256.0)
+        step = max(1, int(round(srate_nom / 64.0))) if srate_nom > 80.0 else 1
+        disp_fs = max(8.0, srate_nom / float(step))
+
+        waves_out = []
+        quality_out = []
+        ordered_channels = []
+        for idx in order:
+            lbl = ch_names[idx]
+            ordered_channels.append(lbl)
+            quality_out.append(mon["quality"][idx])
+            raw_vals = list(mon["waves"][idx])
+            if mon["modality"] == "eeg" and len(raw_vals) >= 4:
+                arr = _detrend_ac(np.asarray(raw_vals, dtype=np.float64))
+                if vf.get("enabled") and len(arr) >= 24:
+                    l_f = vf["low_hz"] if (vf["pass_enabled"] and vf["pass_mode"] in ("bandpass", "highpass")) else 0.0
+                    h_f = vf["high_hz"] if (vf["pass_enabled"] and vf["pass_mode"] in ("bandpass", "lowpass")) else 0.0
+                    n_f = vf["notch_hz"] if vf["notch_enabled"] else 0.0
+                    if (l_f > 0 or h_f > 0 or n_f > 0) and disp_fs > 4.0:
+                        arr = _zero_phase_bandpass_notch(arr[None, :], disp_fs, l_freq=l_f, h_freq=h_f, notch_hz=n_f)[0]
+                vals_out = [round(float(v), 2) for v in arr]
+            else:
+                vals_out = raw_vals
+            waves_out.append({"label": lbl, "values": vals_out})
+
         return {
             "stream_uid": mon["uid"],
             "stream_name": mon["stream_name"],
@@ -283,20 +371,11 @@ class RealLSLRecorder:
             "gap_count": mon["gap_count"],
             "stale": age > 2.5,
             "last_sample_age_s": age,
-            "channel_count": len(mon["channels"]),
-            "channels": list(mon["channels"]),
-            "quality": list(mon["quality"]),
-            "waves": [
-                {
-                    "label": mon["channels"][i],
-                    "values": (
-                        _detrend_ac(np.asarray(list(mon["waves"][i]), dtype=np.float64)).tolist()
-                        if mon["modality"] == "eeg" and len(mon["waves"][i]) >= 4
-                        else list(mon["waves"][i])
-                    ),
-                }
-                for i in range(len(mon["waves"]))
-            ],
+            "channel_count": len(ordered_channels),
+            "channels": ordered_channels,
+            "quality": quality_out,
+            "waves": waves_out,
+            "visual_filters": vf,
         }
 
     def get_live_monitor(self) -> dict:
