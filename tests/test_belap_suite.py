@@ -246,6 +246,35 @@ class TestBelapUnit(unittest.TestCase):
             self.assertIn("STIM_EDF", res["meta"]["unique_events"])
             self.assertTrue(any(c["condicion"] == "STIM_EDF" for c in res["erp"]["conditions"]))
 
+    def test_installer_assets_and_data_dir_resolution(self):
+        from NeuroLab import resolve_data_dir
+
+        self.assertTrue((ROOT / "assets" / "neurolab.ico").is_file())
+        self.assertTrue((ROOT / "frontend" / "favicon.svg").is_file())
+        self.assertTrue((ROOT / "installer" / "neurolab.iss").is_file())
+        self.assertTrue((ROOT / "installer" / ".installed").is_file())
+
+        with tempfile.TemporaryDirectory(prefix="belap_dir_") as td:
+            root_p = Path(td) / "app"
+            root_p.mkdir()
+            prev_env = os.environ.pop("NEUROLAB_DATA_DIR", None)
+            try:
+                self.assertEqual(resolve_data_dir(root_p), (root_p / "datos_neurolab").resolve())
+
+                (root_p / ".installed").write_text("installed\n", encoding="utf-8")
+                fake_home = Path(td) / "home"
+                inst_dir = resolve_data_dir(root_p, user_home=fake_home)
+                self.assertEqual(inst_dir, (fake_home / "Documents" / "BELAP_NeuroLab").resolve())
+
+                custom = Path(td) / "custom_data"
+                os.environ["NEUROLAB_DATA_DIR"] = str(custom)
+                self.assertEqual(resolve_data_dir(root_p), custom.resolve())
+            finally:
+                if prev_env is not None:
+                    os.environ["NEUROLAB_DATA_DIR"] = prev_env
+                else:
+                    os.environ.pop("NEUROLAB_DATA_DIR", None)
+
 
 class TestBelapIntegration(unittest.TestCase):
     """Nivel 2: Integración HTTP, pipeline Tobii Spark y loopback LSL 1.18 en Windows."""

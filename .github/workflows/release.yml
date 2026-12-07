@@ -1,4 +1,4 @@
-name: Build Windows Portable Release
+name: Build Windows Installer & Portable Release
 
 on:
   workflow_dispatch:
@@ -10,37 +10,72 @@ permissions:
   contents: write
 
 jobs:
-  build-windows-portable:
+  build-windows-release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11 (64-bit)
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $v = $env:GITHUB_REF.Replace("refs/tags/v", "")
+          } else {
+            $v = "2.1.0-dev"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           architecture: "x64"
 
-      - name: Instalar dependencias de aplicación y pruebas
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Ejecutar suite formal BELAP
+      - name: Run full test suite
         run: python -m unittest discover -s tests -v
 
-      - name: Construir paquete portable autocontenido
-        run: python scripts/build_portable_zip.py
+      - name: Stage verified standalone runtime & portable ZIP
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          python scripts/build_portable_zip.py --stage-dir dist/stage --zip-out "dist/BELAP-NeuroLab-Portable-$v.zip"
 
-      - name: Subir artefacto portable
+      - name: Compile Windows Installer (.exe) with Inno Setup
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$v" "/DStageDir=..\dist\stage\BELAP-NeuroLab" "/DOutputDir=..\dist" "installer\neurolab.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist\*.exe, dist\*.zip
+
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: NeuroLab_BELAP_Portable
-          path: ../NeuroLab_BELAP_Portable.zip
+          name: BELAP-NeuroLab-Windows-${{ steps.ver.outputs.version }}
+          path: |
+            dist/BELAP-NeuroLab-Setup-*.exe
+            dist/BELAP-NeuroLab-Portable-*.zip
 
-      - name: Publicar en GitHub Release (tags v*)
+      - name: Publish GitHub Release (tags v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ../NeuroLab_BELAP_Portable.zip
+          files: |
+            dist/BELAP-NeuroLab-Setup-${{ steps.ver.outputs.version }}.exe
+            dist/BELAP-NeuroLab-Portable-${{ steps.ver.outputs.version }}.zip
           generate_release_notes: true

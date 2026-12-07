@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "belap-neurolab-desktop"
-version = "1.0.0"
-description = "Plataforma multimodal de investigación neurofisiológica y comportamental para el Laboratorio BELAP (Universidad Andina del Cusco)."
+version = "2.1.0"
+description = "Open-source multimodal neurophysiology and eye-tracking research platform developed by BELAP (Universidad Andina del Cusco)."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

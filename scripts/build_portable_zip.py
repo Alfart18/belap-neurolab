@@ -1,6 +1,7 @@
-"""Construye y verifica el paquete autocontenido `NeuroLab_BELAP_Portable.zip` para Windows 64-bit."""
+"""Build and verify the standalone Windows 64-bit runtime for installer & portable ZIP releases."""
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 import zipfile
 
 APP_SRC = Path(__file__).resolve().parent.parent
-ZIP_OUT = APP_SRC.parent / "NeuroLab_BELAP_Portable.zip"
+DEFAULT_ZIP_OUT = APP_SRC.parent / "BELAP-NeuroLab-Portable.zip"
 PY_ROOT = Path(sys.prefix)
 USER_SP = Path(site.getusersitepackages())
 
@@ -44,11 +45,17 @@ def copy_clean_tree(src: Path, dst: Path, extra_skip: set[str] | None = None):
     shutil.copytree(src, dst, ignore=_ig, dirs_exist_ok=True)
 
 
-def build_portable_dir(stage_root: Path) -> Path:
-    pkg_dir = stage_root / "NeuroLab_BELAP_Portable"
+def build_portable_dir(stage_root: Path, folder_name: str = "BELAP-NeuroLab-Portable") -> Path:
+    pkg_dir = stage_root / folder_name
+    if pkg_dir.exists():
+        shutil.rmtree(pkg_dir)
     pkg_dir.mkdir(parents=True, exist_ok=True)
 
     shutil.copy2(APP_SRC / "NeuroLab.py", pkg_dir / "NeuroLab.py")
+    if (APP_SRC / "LICENSE").is_file():
+        shutil.copy2(APP_SRC / "LICENSE", pkg_dir / "LICENSE")
+    if (APP_SRC / "assets").is_dir():
+        copy_clean_tree(APP_SRC / "assets", pkg_dir / "assets")
     copy_clean_tree(APP_SRC / "backend", pkg_dir / "backend")
     copy_clean_tree(APP_SRC / "frontend", pkg_dir / "frontend")
     copy_clean_tree(APP_SRC / "libs", pkg_dir / "libs")
@@ -64,29 +71,26 @@ def build_portable_dir(stage_root: Path) -> Path:
     )
     (pkg_dir / "NeuroLab.bat").write_text(
         "@echo off\n"
-        "title NeuroLab Desktop - BELAP\n"
+        "title BELAP NeuroLab Desktop\n"
         'cd /d "%~dp0"\n'
         '"%~dp0runtime\\python.exe" -I "%~dp0NeuroLab.py"\n'
         "if errorlevel 1 pause\n",
         encoding="utf-8",
     )
-    (pkg_dir / "LEEME_LAPTOP.txt").write_text(
-        "NEUROLAB DESKTOP - BELAP (VERSION PORTABLE AUTOCONTENIDA)\n"
-        "=========================================================\n\n"
-        "NO necesitas instalar Python, ni librerias, ni tener internet.\n\n"
-        "COMO USAR EN LA LAPTOP DEL LABORATORIO (Windows 10/11 64-bit):\n"
-        "1. Descomprime esta carpeta completa (ej. en tu Escritorio).\n"
-        "   IMPORTANTE: No ejecutes el programa directamente desde dentro del ZIP.\n"
-        "2. Haz doble clic en:  NeuroLab.vbs\n"
-        "   (Se abrira como ventana de escritorio sin consola negra).\n"
-        "   Si deseas ver mensajes tecnicos, abre: NeuroLab.bat\n\n"
-        "CONEXION DE EQUIPOS BELAP:\n"
-        "- Bitbrain Diadem (12 ch), Versatile (32 ch) y Ring (EDA/BVP/ACC):\n"
-        "  Empareja por Bluetooth en Windows, abre Bitbrain SennsLite y activa\n"
-        "  la transmision LSL. Luego en NeuroLab pulsa 'Buscar streams LSL'.\n"
-        "- Tobii Pro Spark (60 Hz): conecta por USB y calibra en Tobii Pro Eye\n"
-        "  Tracker Manager (soporta puente LSL o importacion directa de .tsv).\n"
-        "- Tobii Pro Glasses 3: conecta por Wi-Fi/LAN o arrastra la carpeta de grabacion.\n",
+    (pkg_dir / "README_PORTABLE.txt").write_text(
+        "BELAP NEUROLAB DESKTOP — STANDALONE PORTABLE EDITION (WINDOWS 64-BIT)\n"
+        "=====================================================================\n\n"
+        "No Python installation or internet connection is required.\n\n"
+        "HOW TO RUN:\n"
+        "1. Extract this entire folder to a writable location (do not launch inside the ZIP).\n"
+        "2. Double-click NeuroLab.vbs (desktop window without console).\n"
+        "   For diagnostic logs, launch NeuroLab.bat.\n\n"
+        "SUPPORTED HARDWARE:\n"
+        "- Bitbrain Diadem (12 ch), Versatile EEG (32 ch) & Bitbrain Ring (EDA/BVP/ACC):\n"
+        "  Pair via Windows Bluetooth, enable LSL streaming in Bitbrain SennsLite,\n"
+        "  then click 'Buscar streams LSL' inside NeuroLab.\n"
+        "- Tobii Pro Spark (60 Hz): connect via USB (LSL bridge or TSV import).\n"
+        "- Tobii Pro Glasses 3: connect via Wi-Fi/LAN or drop the recording folder.\n",
         encoding="utf-8",
     )
 
@@ -132,7 +136,7 @@ def build_portable_dir(stage_root: Path) -> Path:
 
 def verify_isolated_portable(pkg_dir: Path):
     py_exe = pkg_dir / "runtime" / "python.exe"
-    assert py_exe.is_file(), "Falta runtime/python.exe"
+    assert py_exe.is_file(), "Missing runtime/python.exe"
     test_code = (
         "import json, sys, tempfile, urllib.request\n"
         "from pathlib import Path\n"
@@ -158,25 +162,41 @@ def verify_isolated_portable(pkg_dir: Path):
     }
     proc = subprocess.run([str(py_exe), "-I", "-c", test_code, str(pkg_dir)], env=clean_env, capture_output=True, text=True, timeout=35)
     if proc.returncode != 0 or "ISOLATED_PORTABLE_OK" not in proc.stdout:
-        raise RuntimeError(f"Fallo prueba aislada:\n{proc.stdout}\n{proc.stderr}")
-    print("[OK] Verificación en entorno aislado PASS.")
+        raise RuntimeError(f"Isolated runtime check failed:\n{proc.stdout}\n{proc.stderr}")
+    print("[OK] Isolated runtime verification PASSED.")
 
 
 def zip_directory(pkg_dir: Path, zip_path: Path):
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for p in sorted(pkg_dir.rglob("*")):
             if p.is_file():
                 zf.write(p, arcname=str(Path(pkg_dir.name) / p.relative_to(pkg_dir)))
-    print(f"[OK] ZIP generado: {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.1f} MB)")
+    print(f"[OK] Portable ZIP generated: {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.1f} MB)")
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="belap_portable_build_") as td:
-        pkg_dir = build_portable_dir(Path(td))
+    parser = argparse.ArgumentParser(description="Build standalone Windows runtime & portable ZIP for BELAP NeuroLab.")
+    parser.add_argument("--stage-dir", type=str, default="", help="Keep verified staged runtime inside this directory.")
+    parser.add_argument("--zip-out", type=str, default=str(DEFAULT_ZIP_OUT), help="Output path for the portable ZIP.")
+    parser.add_argument("--no-zip", action="store_true", help="Skip ZIP generation (only build & verify staged runtime).")
+    args = parser.parse_args()
+
+    if args.stage_dir:
+        stage_root = Path(args.stage_dir).resolve()
+        stage_root.mkdir(parents=True, exist_ok=True)
+        pkg_dir = build_portable_dir(stage_root, folder_name="BELAP-NeuroLab")
         verify_isolated_portable(pkg_dir)
-        zip_directory(pkg_dir, ZIP_OUT)
+        if not args.no_zip:
+            zip_directory(pkg_dir, Path(args.zip_out).resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix="belap_portable_build_") as td:
+            pkg_dir = build_portable_dir(Path(td))
+            verify_isolated_portable(pkg_dir)
+            if not args.no_zip:
+                zip_directory(pkg_dir, Path(args.zip_out).resolve())
 
 
 if __name__ == "__main__":
