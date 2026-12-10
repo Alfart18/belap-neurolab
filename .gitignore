@@ -35,3 +35,8 @@ htmlcov/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Respaldos locales, referencias visuales y skills de agente
+_legacy_ui/
+ref_sennslite/
+.agents/

@@ -1,0 +1,17 @@
+id,screen,feature,area,priority,original,clone,notes
+F01-01,S01,Formulario limpio Participante / Estudio / Carpeta BIDS,Dispositivos,must,done,done,Implementado en vista Dispositivos
+F01-02,S01,Tabla Sensores disponibles con BT Pair / Editar / Quitar / Simular,Dispositivos,must,done,done,Implementado en devices_view.js
+F01-03,S01,Tabla Participantes y sensores activos para la sesion,Dispositivos,must,done,done,Implementado en devices_view.js
+F01-04,S01,Verificacion previa de PC (AC / bateria / suspension),Dispositivos,should,done,done,Implementado via /api/hal/pc_check
+F01-05,S02,Modal alta/edicion para 15 perfiles EEG/Biosignals y plugins Tobii,Dispositivos,must,done,done,Implementado en #halDeviceModal
+F02-01,S03,Barra leyenda de 5 niveles de calidad con colores clinicos,Verificacion Sensores,must,done,done,5 niveles en #view-checking
+F02-02,S03,Lista lateral de dispositivos activos para alternar vista al instante,Verificacion Sensores,must,done,done,#chkDeviceList en sensors_view.js
+F02-03,S03,Ilustracion SVG propia Diadema 12ch (GND/REF) + osciloscopio oscuro ambar 120uV,Verificacion Sensores,must,done,done,#headMapSvg + #liveScopeCanvas
+F02-04,S03,Ilustracion SVG propia Mano + Ring (pads GSR/BVP) + 3 subpaneles GSR/BVP/ACC,Verificacion Sensores,must,done,done,#ringHandSvg + 3 subpaneles en #262626
+F02-05,S03,Filtros visuales no destructivos (Notch 50/60 Hz 1-30 Hz Orden Gain),Verificacion Sensores,must,done,done,Controles no destructivos en #view-checking
+F03-01,S04,Controles claros Iniciar / Detener grabacion XDF con cronometro y tamaño,Grabacion,must,done,done,Implementado en recording_view.js
+F03-02,S04,Marcadores rapidos personalizados y hasta 5 atajos de teclado,Grabacion,must,done,done,Implementado en recording_view.js
+F03-03,S04,Auditoria automatica de sincronizacion y huecos post-grabacion,Grabacion,must,done,done,#recAuditCard post-grabacion
+F04-01,S05,Gestor de grabaciones con exportacion EDF+ CSV-Full CSV-Lite e info.json,Analisis y Datos,must,done,done,#subview-manager en recording_view.js
+F04-02,S05,Acceso directo limpio a Analisis EEG Ring Eye Tracking Experimentos y SQLite,Analisis y Datos,must,done,done,Subtabs en #view-analysis
+F04-03,S06,Ajustes globales de red electrica (50/60 Hz) modo CSV y atajos,Configuracion,must,done,done,#view-settings
