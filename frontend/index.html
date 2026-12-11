@@ -11,26 +11,34 @@
 <body>
 
 <div class="clinic-shell">
-  <!-- ==================== BARRA SUPERIOR CLÍNICA BELAP ==================== -->
+  <!-- ==================== BARRA SUPERIOR DE PRECISIÓN ==================== -->
   <header class="clinic-header">
+    <div class="clinic-brand-left">
+      <span class="brand-icon" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <path d="M1.5 8.5H4.2L5.8 3.2L8.1 12.8L10.3 6.2L11.8 8.5H14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <div class="brand-mark">
+        <strong>BELAP NeuroLab</strong>
+        <span>Multimodal Lab · UAC</span>
+      </div>
+    </div>
+
     <nav class="clinic-nav-pills" id="topNavPills" aria-label="Navegación principal">
-      <button type="button" class="nav-pill active" data-view="devices">1. Dispositivos</button>
-      <button type="button" class="nav-pill" data-view="checking">2. Verificación Sensores</button>
+      <button type="button" class="nav-pill active" data-view="devices"><span class="nav-step-num">01</span>Dispositivos</button>
+      <button type="button" class="nav-pill" data-view="checking"><span class="nav-step-num">02</span>Verificación Sensores</button>
       <button type="button" class="nav-pill" data-view="recorder">
-        3. Grabación y Marcadores
+        <span class="nav-step-num">03</span>Grabación y Marcadores
         <span class="live-dot" id="topRecPill" hidden title="Grabación XDF activa"></span>
       </button>
-      <button type="button" class="nav-pill" data-view="analysis">4. Análisis y Datos</button>
+      <button type="button" class="nav-pill" data-view="analysis"><span class="nav-step-num">04</span>Análisis y Datos</button>
       <button type="button" class="nav-pill" data-view="settings">Configuración</button>
     </nav>
 
     <div class="clinic-brand">
       <span class="badge" id="lslEngineBadge">liblsl</span>
-      <button type="button" class="btn-sm" id="openHistoryBtn">Historial</button>
-      <div class="brand-mark">
-        <strong>BELAP NeuroLab</strong>
-        <span>Plataforma Multimodal · UAC</span>
-      </div>
+      <button type="button" class="btn-sm btn-ghost" id="openHistoryBtn">Historial</button>
     </div>
   </header>
 
@@ -39,7 +47,7 @@
 
       <!-- ==================== VISTA 1: DISPOSITIVOS Y ESTUDIO ==================== -->
       <section id="view-devices">
-        <div class="card study-meta-card">
+        <div class="study-toolbar">
           <div>
             <label class="field-lbl">Participante ID</label>
             <input type="text" id="studyPartIn" value="P001" placeholder="P001">
@@ -59,56 +67,57 @@
           </div>
         </div>
 
-        <div id="halPcCheckMsg" class="status-bar" style="margin:0 0 14px" hidden></div>
+        <div id="halPcCheckMsg" class="status-bar" hidden></div>
 
         <div class="devices-split">
-          <div class="card">
+          <div class="pane-section">
             <div class="card-head">
               <div>
-                <h3>Sensores disponibles</h3>
-                <span class="muted" id="halDevCountLbl">0 equipos</span>
+                <div class="section-kicker">Inventario de hardware</div>
+                <h3>Sensores disponibles <span class="muted mono" id="halDevCountLbl" style="margin-left:6px">0 equipos</span></h3>
               </div>
               <button type="button" class="btn-sm btn-primary" id="halAddDevBtn">+ Añadir dispositivo</button>
             </div>
-            <div id="halDeviceList" style="display:flex;flex-direction:column;gap:8px"></div>
+            <div id="halDeviceList" class="flat-list"></div>
           </div>
 
-          <div class="card">
+          <div class="pane-section">
             <div class="card-head">
               <div>
+                <div class="section-kicker">Asignación de sesión</div>
                 <h3>Participantes y sensores activos</h3>
-                <span class="muted">Equipos asignados para verificación y registro</span>
               </div>
               <span class="badge" id="halSimBadge">Apagado</span>
             </div>
-            <div id="halAssignedList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px"></div>
+            <div id="halAssignedList" class="flat-list" style="margin-bottom:14px"></div>
 
-            <div style="padding-top:12px;border-top:1px solid var(--border)">
-              <label class="field-lbl">Modo Simulador de Pruebas (0 hardware físico requerido)</label>
+            <div class="sim-panel">
+              <label class="field-lbl">Simulador de señales LSL (pruebas sin hardware físico)</label>
               <div class="row">
                 <select id="halSimProfileSel" style="flex:1"></select>
                 <button type="button" class="btn-sm" id="halSimStartBtn">Iniciar simulador</button>
                 <button type="button" class="btn-sm btn-danger" id="halSimStopBtn" hidden>Detener</button>
               </div>
               <div id="halSimControls" style="margin-top:8px" hidden>
-                <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:4px">
-                  <span class="muted">Probar calidad canal 1:</span>
+                <div class="row" style="flex-wrap:wrap;gap:5px;margin-bottom:4px">
+                  <span class="muted">Simular impedancia Ch 1:</span>
                   <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
                   <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
                   <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
                   <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
                 </div>
-                <div class="muted" id="halSimStatusTxt"></div>
+                <div class="muted mono" id="halSimStatusTxt"></div>
               </div>
             </div>
           </div>
         </div>
 
-        <details class="card" style="margin-bottom:8px">
-          <summary style="cursor:pointer;font-weight:600;font-size:13.5px">
-            Diagnóstico de Hardware Local (Bluetooth · Puertos COM · Tobii Pro Glasses 3)
+        <details class="hw-diag-bar">
+          <summary>
+            <span>Diagnóstico de Hardware Local · Bluetooth · Puertos COM · Tobii Pro Glasses 3</span>
+            <span class="muted">Desplegar ▾</span>
           </summary>
-          <div style="margin-top:12px">
+          <div style="margin-top:10px;padding-bottom:6px">
             <div class="row" style="justify-content:space-between;margin-bottom:10px">
               <div class="row" style="flex-wrap:wrap">
                 <span class="badge" id="btAdapterBadge">Sin escanear</span>
@@ -117,10 +126,10 @@
               </div>
               <button type="button" class="btn-sm" id="scanHwBtn">Escanear hardware</button>
             </div>
-            <div class="ab-grid">
-              <div id="btDeviceList" style="display:flex;flex-direction:column;gap:6px"></div>
+            <div class="ab-grid" style="margin-bottom:0">
+              <div id="btDeviceList" class="flat-list"></div>
               <div>
-                <div id="comPortList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+                <div id="comPortList" class="flat-list" style="margin-bottom:8px"></div>
                 <div class="row">
                   <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="IP Tobii G3">
                   <button type="button" class="btn-sm" id="checkTobiiIpBtn">Verificar Tobii G3</button>
@@ -136,48 +145,114 @@
 
         <div class="footer-nav-bar">
           <span class="muted">Paso 1 de 3 · Configuración de estudio y dispositivos</span>
-          <button type="button" class="btn-primary" id="goCheckingBtn" style="padding:8px 20px">Siguiente: Verificación Sensores →</button>
+          <button type="button" class="btn-primary" id="goCheckingBtn">Siguiente: Verificación Sensores →</button>
         </div>
       </section>
 
-      <!-- ==================== VISTA 2: VERIFICACIÓN DE SENSORES ==================== -->
+      <!-- ==================== VISTA 2: VERIFICACIÓN DE SENSORES (LIMPIA 2 ZONAS) ==================== -->
       <section id="view-checking" hidden>
-        <div class="legend-bar">
-          <div class="legend-title">
-            Verifica las señales de cada equipo y ajusta los sensores<br>
-            para obtener una calidad óptima antes de grabar
+        <!-- Franja superior única: Dispositivos activos + Leyenda clínica -->
+        <div class="chk-header-strip">
+          <div class="chk-device-bar">
+            <button type="button" class="btn-sm btn-primary" id="chkRefreshBtn">Buscar LSL</button>
+            <div id="chkDeviceList"></div>
+            <button type="button" class="btn-sm btn-ghost" id="stopMonitorBtn" hidden>Detener</button>
           </div>
-          <div class="legend-items">
-            <span><span class="q-dot" style="background:#10b981"></span>Muy buena</span>
-            <span><span class="q-dot" style="background:#f59e0b"></span>Aceptable</span>
-            <span><span class="q-dot" style="background:#ef4444"></span>Mala</span>
-            <span><span class="q-dot" style="background:#1e293b"></span>Saturada</span>
-            <span><span class="q-dot" style="background:#94a3b8"></span>Sin medición</span>
+
+          <div class="row" style="gap:14px;flex-shrink:0">
+            <div class="legend-items">
+              <span><span class="q-dot" style="background:#22c55e"></span>Óptima</span>
+              <span><span class="q-dot" style="background:#f59e0b"></span>Aceptable</span>
+              <span><span class="q-dot" style="background:#ef4444"></span>Mala</span>
+              <span><span class="q-dot" style="background:#475569"></span>Saturada</span>
+              <span><span class="q-dot" style="background:#64748b"></span>Sin señal</span>
+            </div>
+            <span class="badge" id="impSummaryBadge">Desconectado</span>
           </div>
         </div>
 
-        <div class="checking-grid">
-          <aside class="dev-sidebar">
-            <div class="row" style="justify-content:space-between;margin-bottom:4px">
-              <strong style="font-size:13.5px">Dispositivos de la sesión</strong>
-              <button type="button" class="btn-sm btn-primary" id="chkRefreshBtn">Buscar LSL</button>
-            </div>
-            <div id="chkDeviceList" style="display:flex;flex-direction:column;gap:6px;flex:1"></div>
-            <button type="button" class="btn-sm" id="stopMonitorBtn" style="width:100%" hidden>Detener monitores</button>
-          </aside>
-
-          <div class="stage-card">
-            <div class="stage-head">
-              <div class="row" style="gap:10px">
+        <!-- 2 Zonas Amplias: 45% Estado de Sensores (Cerebro 3D / Mano 2D) | 55% Osciloscopio 4K -->
+        <div class="chk-two-pane">
+          <!-- ZONA IZQUIERDA -->
+          <div class="sensor-visual-pane">
+            <div class="visual-subbar">
+              <div class="row" style="gap:8px;min-width:0">
                 <span class="badge primary" id="chkPartBadge">P001</span>
-                <strong id="monStreamLabel" style="font-size:13.5px">Sin stream monitoreado</strong>
-                <span class="badge" id="impSummaryBadge">Desconectado</span>
+                <strong id="monStreamLabel" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Sin stream monitoreado</strong>
               </div>
+              <select id="headsetProfileSel" title="Montaje EEG" style="width:auto;height:26px;padding:2px 8px;font-size:11.5px">
+                <option value="bitbrain_12" selected>Diadema (12 ch)</option>
+                <option value="bitbrain_32">Gorro Versatile (32 ch)</option>
+              </select>
+            </div>
+
+            <!-- Visor 3D Clínico (solo para EEG 12ch / 32ch) -->
+            <div class="brain3d-stage" id="brain3dStage">
+              <canvas id="brain3dCanvas"></canvas>
+              <div class="brain3d-labels" id="brain3dLabels"></div>
+
+              <div class="stage-dock" id="brain3dDock">
+                <button type="button" class="dock-btn active" data-bmode="0">Calidad</button>
+                <button type="button" class="dock-btn" data-bmode="1">Actividad</button>
+                <button type="button" class="dock-btn" data-bmode="2">Anatomía</button>
+                <span class="dock-sep"></span>
+                <button type="button" class="dock-btn active" id="v3dLabels" title="Etiquetas de electrodos">Etiquetas</button>
+                <button type="button" class="dock-btn" id="v3dOrbit" title="Auto-rotación 3D">Rotar</button>
+                <button type="button" class="dock-btn" id="v3dReset" title="Centrar cámara">Centrar</button>
+                <span class="dock-sep"></span>
+                <button type="button" class="dock-btn" id="toggle2dBtn" title="Alternar mapa 2D plano">2D</button>
+              </div>
+            </div>
+
+            <!-- Mapa 2D EEG opcional (alternable desde botón "2D") -->
+            <div class="flat-2d-stage" id="head2dStage" hidden>
+              <svg id="headMapSvg" viewBox="0 0 280 280" width="320" height="320" aria-label="Mapa topográfico EEG BELAP">
+                <defs>
+                  <radialGradient id="belapHeadGrad" cx="50%" cy="46%" r="54%">
+                    <stop offset="0%" stop-color="#1b2636"/>
+                    <stop offset="82%" stop-color="#121a26"/>
+                    <stop offset="100%" stop-color="#0b0f15"/>
+                  </radialGradient>
+                </defs>
+                <path d="M131,39 L140,20 L149,39" fill="#131c28" stroke="#475569" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M38,124 C29,124 27,138 27,146 C27,154 29,168 38,168" fill="#131c28" stroke="#475569" stroke-width="1.5"/>
+                <path d="M242,124 C251,124 253,138 253,146 C253,154 251,168 242,168" fill="#131c28" stroke="#475569" stroke-width="1.5"/>
+                <circle cx="140" cy="146" r="102" fill="url(#belapHeadGrad)" stroke="#475569" stroke-width="1.8"/>
+                <circle cx="140" cy="146" r="68" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="2 3"/>
+                <circle cx="140" cy="146" r="36" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="2 3"/>
+                <line x1="140" y1="44" x2="140" y2="248" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+                <line x1="38" y1="146" x2="242" y2="146" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+                <g id="diademArcsLayer"></g>
+                <g id="headElectrodesLayer"></g>
+              </svg>
+              <button type="button" class="btn-sm" id="backTo3dBtn">Volver a vista 3D</button>
+            </div>
+
+            <!-- Vista 2D Limpia y Directa para Anillo Biométrico (sin 3D innecesario) -->
+            <div class="flat-2d-stage" id="ring2dStage" hidden>
+              <svg id="ringHandSvg" viewBox="0 0 240 270" width="230" height="255" aria-label="Anillo Biométrico BELAP">
+                <path d="M68,238 C57,214 54,182 54,150 L54,114 C54,104 67,104 67,114 L67,144 L74,144 L74,60 C74,49 90,49 90,60 L90,132 L98,132 L98,38 C98,27 116,27 116,38 L116,132 L124,132 L124,46 C124,35 142,35 142,46 L142,136 L150,136 L150,71 C150,60 166,60 166,71 L166,158 C166,194 154,220 139,238 Z" fill="#16202e" stroke="#334155" stroke-width="1.5" stroke-linejoin="round"/>
+                <rect x="93" y="50" width="55" height="76" rx="12" fill="rgba(47,129,247,0.22)" stroke="#58a6ff" stroke-width="1.6"/>
+                <rect id="ringPadBvp" x="128" y="75" width="12" height="17" rx="2.5" fill="#64748b" stroke="#ffffff" stroke-width="1.2"/>
+                <rect id="ringPadGsr1" x="98" y="109" width="16" height="10" rx="2" fill="#64748b" stroke="#ffffff" stroke-width="1.2"/>
+                <rect id="ringPadGsr2" x="127" y="109" width="16" height="10" rx="2" fill="#64748b" stroke="#ffffff" stroke-width="1.2"/>
+                <text x="166" y="86" font-size="10" fill="#a8b7c9" font-family="Consolas, monospace" font-weight="600">BVP</text>
+                <line x1="143" y1="83" x2="162" y2="83" stroke="#64748b" stroke-width="1"/>
+                <text x="166" y="117" font-size="10" fill="#a8b7c9" font-family="Consolas, monospace" font-weight="600">GSR</text>
+                <line x1="145" y1="114" x2="162" y2="114" stroke="#64748b" stroke-width="1"/>
+              </svg>
+              <div class="ring-metrics-strip" id="ringLiveMetrics">
+                <div class="ring-metric-row"><span class="muted">Actividad Electrodérmica (GSR)</span><strong id="ringValGsr">— µS</strong></div>
+                <div class="ring-metric-row"><span class="muted">Pulso Fotopletismográfico (BVP)</span><strong id="ringValBvp">— µV</strong></div>
+                <div class="ring-metric-row"><span class="muted">Acelerómetro 3 ejes (ACC)</span><strong id="ringValAcc">— g</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ZONA DERECHA: FILTROS + OSCILOSCOPIO 4K HiDPI A PANTALLA COMPLETA -->
+          <div class="scope-pane">
+            <div class="scope-toolbar">
               <div class="filter-strip">
-                <select id="headsetProfileSel" title="Montaje EEG">
-                  <option value="bitbrain_12" selected>Diadema (12 ch)</option>
-                  <option value="bitbrain_32">Gorro (32 ch)</option>
-                </select>
                 <select id="vfNotchSel" title="Notch (solo visualización)">
                   <option value="0">Notch: Off</option>
                   <option value="60">Notch 60 Hz</option>
@@ -190,72 +265,48 @@
                   <option value="lowpass">LP 30 Hz</option>
                 </select>
                 <select id="vfOrderSel" title="Orden de canales EEG">
-                  <option value="sensor">Orden: Sensor</option>
-                  <option value="anatomic">Orden: Anatómico</option>
+                  <option value="sensor">Sensor</option>
+                  <option value="anatomic">Anatómico</option>
                 </select>
-                <select id="scopePageSel">
+                <select id="scopePageSel" title="Página de canales (32 ch)">
                   <option value="0">Ch 1–12</option>
                   <option value="12">Ch 13–24</option>
                   <option value="24">Ch 25–32</option>
                 </select>
-                <select id="scopeGainSel">
-                  <option value="0.5">0.5x</option>
-                  <option value="1" selected>1x</option>
-                  <option value="2">2x</option>
-                  <option value="4">4x</option>
+                <select id="scopeGainSel" title="Ganancia vertical">
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
                 </select>
               </div>
+              <div class="row mono" style="gap:10px;font-size:11px;color:var(--muted)">
+                <span id="scopeCursorReadout">Ventana 7.0 s</span>
+                <span id="scopeResBadge" style="opacity:0.75">HiDPI</span>
+              </div>
             </div>
-
-            <div class="stage-body">
-              <div class="anatomy-pane">
-                <!-- Ilustración SVG propia BELAP: Diadema 12ch / Gorro 32ch -->
-                <svg id="headMapSvg" viewBox="0 0 280 270" width="235" height="230" aria-label="Mapa topográfico EEG BELAP">
-                  <polygon points="140,14 129,32 151,32" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
-                  <ellipse cx="36" cy="142" rx="9" ry="22" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
-                  <ellipse cx="244" cy="142" rx="9" ry="22" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
-                  <circle cx="140" cy="142" r="102" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="2"/>
-                  <g id="diademArcsLayer"></g>
-                  <line x1="140" y1="40" x2="140" y2="244" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-                  <line x1="38" y1="142" x2="242" y2="142" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-                  <g id="headElectrodesLayer"></g>
-                </svg>
-
-                <!-- Ilustración SVG propia BELAP: Mano y Anillo Biométrico -->
-                <svg id="ringHandSvg" viewBox="0 0 240 270" width="220" height="240" aria-label="Anillo Biométrico BELAP" hidden>
-                  <path d="M68,238 C58,215 56,184 56,154 L56,118 C56,109 68,109 68,118 L68,148 L74,148 L74,64 C74,54 90,54 90,64 L90,136 L98,136 L98,44 C98,34 116,34 116,44 L116,136 L124,136 L124,52 C124,42 142,42 142,52 L142,140 L150,140 L150,76 C150,66 166,66 166,76 L166,162 C166,196 154,220 140,238 Z" fill="#e5e7eb" stroke="#d1d5db" stroke-width="1.5"/>
-                  <rect x="94" y="56" width="54" height="72" rx="12" fill="#93c5fd" fill-opacity="0.72" stroke="#60a5fa" stroke-width="1.5"/>
-                  <rect x="117" y="64" width="6" height="44" rx="3" fill="#60a5fa" fill-opacity="0.45"/>
-                  <rect id="ringPadBvp" x="128" y="82" width="11" height="15" rx="2" fill="#94a3b8"/>
-                  <rect id="ringPadGsr1" x="98" y="114" width="16" height="9" rx="2" fill="#94a3b8"/>
-                  <rect id="ringPadGsr2" x="128" y="114" width="16" height="9" rx="2" fill="#94a3b8"/>
-                  <text x="121" y="256" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">Anillo Biométrico · GSR / BVP / ACC</text>
-                </svg>
-              </div>
-
-              <div>
-                <canvas id="liveScopeCanvas" width="920" height="405"></canvas>
-              </div>
+            <div class="scope-canvas-wrap" id="scopeCanvasWrap">
+              <canvas id="liveScopeCanvas"></canvas>
             </div>
           </div>
         </div>
 
         <div class="footer-nav-bar">
-          <button type="button" id="backToDevicesBtn">← Volver a Dispositivos</button>
-          <span class="muted">Paso 2 de 3 · Los filtros de esta pantalla son solo visuales; los datos se guardan crudos</span>
-          <button type="button" class="btn-primary" id="goRecordingBtn" style="padding:8px 20px">Iniciar Grabación XDF →</button>
+          <button type="button" id="backToDevicesBtn">← Dispositivos</button>
+          <span class="muted">Paso 2 de 3 · Filtros visuales no destructivos (grabación siempre en señal cruda)</span>
+          <button type="button" class="btn-primary" id="goRecordingBtn">Iniciar Grabación XDF →</button>
         </div>
       </section>
 
       <!-- ==================== VISTA 3: GRABACIÓN Y MARCADORES ==================== -->
       <section id="view-recorder" hidden>
         <div id="recBanner" class="rec-strip">
-          <div class="row" style="gap:16px">
+          <div class="row" style="gap:18px">
             <div>
-              <div class="muted" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em" id="recStateLbl">Estado de grabación · En espera</div>
+              <div class="section-kicker" id="recStateLbl">Estado de grabación · En espera</div>
               <div class="rec-timer" id="recTimer">00:00.0</div>
             </div>
-            <div style="border-left:1px solid var(--border);padding-left:14px">
+            <div style="border-left:1px solid var(--border);padding-left:16px">
               <div class="muted">Archivo: <strong class="mono" style="color:var(--ink)" id="recActiveFile">—</strong></div>
               <div class="muted">Tamaño: <strong class="mono" id="recFileSize">0 KB</strong> · Marcadores: <strong class="mono" id="recMarkerCount">0</strong></div>
             </div>
@@ -269,47 +320,47 @@
         </div>
 
         <div class="rec-grid">
-          <div style="display:flex;flex-direction:column;gap:16px">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Streams LSL Seleccionados para Grabar</h3>
-                  <span class="muted">Marca los streams que se registrarán sincronizados en el archivo XDF</span>
-                </div>
-                <div class="row">
-                  <button type="button" class="btn-sm btn-primary" id="recRefreshBtn">Buscar streams LSL</button>
-                  <button type="button" class="btn-sm" id="recSelectAllBtn">Todos</button>
-                  <button type="button" class="btn-sm" id="recSelectNoneBtn">Ninguno</button>
-                </div>
+          <div class="pane-section">
+            <div class="card-head">
+              <div>
+                <div class="section-kicker">Adquisición sincronizada</div>
+                <h3>Streams LSL seleccionados para grabar</h3>
               </div>
-              <div id="lslStreamList" style="display:flex;flex-direction:column;gap:8px"></div>
+              <div class="row">
+                <button type="button" class="btn-sm btn-primary" id="recRefreshBtn">Buscar streams LSL</button>
+                <button type="button" class="btn-sm" id="recSelectAllBtn">Todos</button>
+                <button type="button" class="btn-sm" id="recSelectNoneBtn">Ninguno</button>
+              </div>
+            </div>
+            <div id="lslStreamList" class="flat-list"></div>
 
-              <div class="marker-panel">
-                <div class="row" style="justify-content:space-between;margin-bottom:8px">
-                  <strong style="font-size:12.5px">Marcadores sincronizados (LSL Markers + Atajos de teclado)</strong>
-                  <span class="muted">Activos durante una grabación</span>
-                </div>
-                <div class="row" style="flex-wrap:wrap;margin-bottom:8px">
-                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BASELINE_START" disabled>Baseline</button>
-                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_START" disabled>Inicio Bloque</button>
-                  <button type="button" class="btn-sm rec-quick-mk" data-mk="STIM_ON" disabled>Estímulo ON</button>
-                  <button type="button" class="btn-sm rec-quick-mk" data-mk="RESPONSE" disabled>Respuesta</button>
-                  <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_END" disabled>Fin Bloque</button>
-                </div>
-                <div class="row">
-                  <input type="text" id="recCustomMarker" placeholder="Etiqueta personalizada y Enter..." style="flex:1" disabled>
-                  <button type="button" class="btn-sm btn-primary" id="recSendMarkerBtn" disabled>Registrar</button>
-                </div>
-                <div id="recMarkerFeed" class="marker-feed"></div>
+            <div class="marker-panel">
+              <div class="row" style="justify-content:space-between;margin-bottom:8px">
+                <span class="section-kicker">Marcadores en vivo (LSL Markers + Atajos de teclado)</span>
+                <span class="muted">Activos durante grabación</span>
               </div>
-              <div id="recStatusBar" class="status-bar">Selecciona los streams activos y pulsa "Iniciar grabación XDF".</div>
+              <div class="row" style="flex-wrap:wrap;margin-bottom:8px">
+                <button type="button" class="btn-sm rec-quick-mk" data-mk="BASELINE_START" disabled>Baseline</button>
+                <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_START" disabled>Inicio Bloque</button>
+                <button type="button" class="btn-sm rec-quick-mk" data-mk="STIM_ON" disabled>Estímulo ON</button>
+                <button type="button" class="btn-sm rec-quick-mk" data-mk="RESPONSE" disabled>Respuesta</button>
+                <button type="button" class="btn-sm rec-quick-mk" data-mk="BLOCK_END" disabled>Fin Bloque</button>
+              </div>
+              <div class="row">
+                <input type="text" id="recCustomMarker" placeholder="Etiqueta personalizada y Enter..." style="flex:1" disabled>
+                <button type="button" class="btn-sm btn-primary" id="recSendMarkerBtn" disabled>Registrar</button>
+              </div>
+              <div id="recMarkerFeed" class="marker-feed"></div>
             </div>
 
-            <div class="card" id="syncAuditBox" hidden>
+            <div id="recStatusBar" class="status-bar" style="margin-top:14px">Selecciona los streams activos y pulsa "Iniciar grabación XDF".</div>
+
+            <div id="syncAuditBox" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)" hidden>
               <div class="card-head">
                 <div>
+                  <div class="section-kicker">Verificación temporal</div>
                   <h3>Auditoría de Sincronización e Integridad Temporal</h3>
-                  <span class="muted" id="syncAuditFileLbl">—</span>
+                  <span class="muted mono" id="syncAuditFileLbl">—</span>
                 </div>
                 <div class="row">
                   <span class="badge" id="syncAuditOverallBadge">—</span>
@@ -321,9 +372,12 @@
             </div>
           </div>
 
-          <aside class="card">
+          <aside class="pane-section" style="background:var(--surface-subtle)">
             <div class="card-head">
-              <h3>Archivo BIDS de Salida</h3>
+              <div>
+                <div class="section-kicker">Nomenclatura científica</div>
+                <h3>Archivo BIDS de Salida</h3>
+              </div>
               <label class="switch-row"><input type="checkbox" id="recCompress"> .xdfz</label>
             </div>
             <div class="param-grid" style="margin-top:0">
@@ -332,9 +386,9 @@
               <div><label class="field-lbl">Tarea (task-)</label><input type="text" id="recTask" value="Default"></div>
               <div><label class="field-lbl">Run (run-)</label><input type="text" id="recRun" value="001"></div>
             </div>
-            <div style="margin-top:10px;padding:8px 10px;border-radius:6px;background:var(--surface-subtle);border:1px solid var(--border)">
-              <div class="muted" style="font-size:11px">Nombre de salida</div>
-              <div class="mono" style="font-size:12px;color:var(--primary);word-break:break-all" id="recPreviewName">sub-P001_ses-S001_task-Default_run-001.xdf</div>
+            <div style="margin-top:12px;padding:9px 11px;border-radius:4px;background:var(--surface);border:1px solid var(--border)">
+              <div class="field-lbl" style="margin-bottom:2px">Nombre de salida</div>
+              <div class="mono" style="font-size:11.5px;color:var(--primary);word-break:break-all" id="recPreviewName">sub-P001_ses-S001_task-Default_run-001.xdf</div>
             </div>
           </aside>
         </div>
@@ -361,18 +415,17 @@
           </div>
         </div>
 
+        <div class="analysis-body">
         <!-- 4A: Gestor de Grabaciones -->
         <div id="subview-manager">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>Grabaciones Locales (XDF · Exportación EDF+ / CSV · Auditoría Sync)</h3>
-                <span class="muted">Abre cualquier sesión en el pipeline de análisis o expórtala en formato estándar</span>
-              </div>
-              <button type="button" class="btn-sm" id="recRefreshFilesBtn">Actualizar lista</button>
+          <div class="card-head">
+            <div>
+              <div class="section-kicker">Sesiones registradas</div>
+              <h3>Grabaciones Locales (XDF · Exportación EDF+ / CSV · Auditoría Sync)</h3>
             </div>
-            <div id="recFileList" class="rec-file-list"></div>
+            <button type="button" class="btn-sm" id="recRefreshFilesBtn">Actualizar lista</button>
           </div>
+          <div id="recFileList" class="rec-file-list"></div>
         </div>
 
         <!-- 4B: Análisis EEG -->
@@ -1091,18 +1144,19 @@
           <div class="table-wrap" id="sessionsTableWrap"></div>
         </section>
         </div>
+        </div>
       </section>
 
       <!-- ==================== VISTA 5: CONFIGURACIÓN ==================== -->
       <section id="view-settings" hidden>
-        <div class="card" style="max-width:840px;margin:0 auto">
-          <div class="card-head">
+        <div class="settings-wrap">
+          <div class="card-head" style="margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)">
             <div>
-              <h2>Configuración Global de Adquisición y Exportación</h2>
-              <span class="muted">Preferencias de red eléctrica, formato CSV y teclas rápidas para marcadores</span>
+              <div class="section-kicker">Preferencias del laboratorio</div>
+              <h2 style="font-size:15px;margin-top:2px">Configuración Global de Adquisición y Exportación</h2>
             </div>
           </div>
-          <div class="param-grid" style="margin-top:0;margin-bottom:16px">
+          <div class="param-grid" style="margin-top:0;margin-bottom:18px">
             <div>
               <label class="field-lbl">Frecuencia de red eléctrica (Notch por defecto)</label>
               <select id="cfgPowerLineSel">
@@ -1118,12 +1172,12 @@
               </select>
             </div>
           </div>
-          <div style="padding-top:14px;border-top:1px solid var(--border);margin-bottom:14px">
+          <div style="padding-top:14px;border-top:1px solid var(--border);margin-bottom:16px">
             <label class="field-lbl">Teclas rápidas para marcadores durante grabación (hasta 5 teclas únicas)</label>
             <div id="cfgMarkersWrap" class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px"></div>
           </div>
-          <div class="row" style="justify-content:flex-end">
-            <button type="button" class="btn-primary" id="cfgSaveBtn" style="padding:8px 20px">Guardar configuración</button>
+          <div class="row" style="justify-content:flex-end;margin-bottom:12px">
+            <button type="button" class="btn-primary" id="cfgSaveBtn">Guardar configuración</button>
           </div>
           <div id="cfgStatusBar" class="status-bar">Ajustes listos.</div>
         </div>
@@ -1180,7 +1234,9 @@
 
 <div id="hmTooltip" class="hm-tooltip" hidden></div>
 
+<script src="assets/three.min.js"></script>
 <script src="js/core.js"></script>
+<script src="js/brain3d.js"></script>
 <script src="js/devices_view.js"></script>
 <script src="js/sensors_view.js"></script>
 <script src="js/recording_view.js"></script>
