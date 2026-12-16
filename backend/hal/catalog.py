@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import uuid
 from typing import Any
 
@@ -333,7 +334,33 @@ def validate_device_signals(device_type: str, signals: list[str]) -> list[str]:
     return clean
 
 
+SERIAL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-_]{2,31}$")
+
+
+def validate_device_serial(serial: str, prof: DeviceProfile) -> str:
+    """Valida que el código/serial tenga formato científico válido y prefijo coherente."""
+    s = str(serial or "").strip().upper()
+    if not s:
+        raise ValueError(
+            f"El código/serial es obligatorio para {prof.display_name} (ejemplo: {prof.serial_prefix}001)."
+        )
+    if not SERIAL_PATTERN.match(s):
+        raise ValueError(
+            f"Formato de serial inválido ('{s}'). Usa 3–32 caracteres alfanuméricos y guiones (ej. {prof.serial_prefix}001)."
+        )
+    if prof.serial_prefix and not s.startswith(prof.serial_prefix.upper()):
+        raise ValueError(
+            f"El serial de {prof.display_name} debe iniciar con '{prof.serial_prefix}' (ej. {prof.serial_prefix}001)."
+        )
+    if prof.serial_prefix and len(s) <= len(prof.serial_prefix):
+        raise ValueError(
+            f"Completa el identificador después del prefijo '{prof.serial_prefix}' (ej. {prof.serial_prefix}001)."
+        )
+    return s
+
+
 DEFAULT_USER_SETTINGS: dict[str, Any] = {
+    "theme": "light",  # "light" (predeterminado escritorio científico) | "dark"
     "power_line_freq": 60,  # 60 Hz Perú / América; 50 Hz Europa
     "csv_export_mode": "full",  # "full" | "lite"
     "lsl_events": {
@@ -392,6 +419,12 @@ class DeviceConfigStore:
         return json.loads(json.dumps(self._data))
 
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if "theme" in payload:
+            th = str(payload["theme"] or "light").strip().lower()
+            if th not in ("light", "dark"):
+                raise ValueError("El tema de interfaz debe ser 'light' o 'dark'.")
+            self._data["theme"] = th
+
         if "power_line_freq" in payload:
             pf = int(payload["power_line_freq"])
             if pf not in (50, 60):
@@ -444,8 +477,18 @@ class DeviceConfigStore:
         signals = validate_device_signals(dtype, list(dev.get("signals") or prof.default_signals))
         dev_uuid = str(dev.get("uuid") or "").strip() or str(uuid.uuid4())
         name = str(dev.get("name") or prof.display_name).strip()
-        serial = str(dev.get("serial") or f"{prof.serial_prefix}001").strip()
-        serial_sec = str(dev.get("serial_secondary") or "").strip() if prof.dual_serial else ""
+        if not name:
+            raise ValueError("El nombre del dispositivo no puede estar vacío.")
+        raw_serial = dev.get("serial")
+        serial = validate_device_serial(
+            str(raw_serial if raw_serial is not None else f"{prof.serial_prefix}001"),
+            prof,
+        )
+        serial_sec = ""
+        if prof.dual_serial:
+            raw_sec = str(dev.get("serial_secondary") or "").strip()
+            if raw_sec:
+                serial_sec = validate_device_serial(raw_sec, prof)
 
         layout_sensors = [str(s).strip() for s in (dev.get("layout_sensors") or []) if str(s).strip()]
         if not layout_sensors:
@@ -458,7 +501,7 @@ class DeviceConfigStore:
         if conn not in prof.connectivity:
             conn = prof.connectivity[0]
 
-        srate_stream = int(dev.get("srate_streaming") or (256 if prof.category == "eeg" else 32))
+        srate_stream = int(dev.get("srate_streaming") or (256 if prof.category == "eeg" else (60 if dtype == "tobii_pro_spark" else 32)))
         srate_sd = int(dev.get("srate_sd") or srate_stream)
         if conn == "bt_classic" and prof.configurable_srates_bt_sd:
             srate_stream = 256
@@ -467,6 +510,11 @@ class DeviceConfigStore:
         elif conn == "usb" and prof.configurable_srates_usb:
             if srate_stream not in prof.configurable_srates_usb:
                 srate_stream = 256
+
+        host_val = str(dev.get("host") or ("192.168.75.51" if dtype == "tobii_pro_glasses3" else "")).strip()
+        freq_hz = float(dev.get("frequency_hz") or (60.0 if dtype == "tobii_pro_spark" else srate_stream))
+        if dtype == "tobii_pro_spark" and freq_hz not in (33.0, 60.0):
+            freq_hz = 60.0
 
         record = {
             "uuid": dev_uuid,
@@ -483,6 +531,8 @@ class DeviceConfigStore:
             "connection": conn,
             "srate_streaming": srate_stream,
             "srate_sd": srate_sd,
+            "frequency_hz": freq_hz,
+            "host": host_val,
             "dio_mode": int(dev.get("dio_mode", 1)) if int(dev.get("dio_mode", 1)) in (1, 2) else 1,
             "layout_sensors": layout_sensors,
             "layout_reference": str(dev.get("layout_reference") or prof.default_reference),

@@ -72,8 +72,46 @@ window.Studio.api = api;
   window.addEventListener('beforeunload', bye);
 })();
 
-// ==================== NAVEGACIÓN CLÍNICA DE 4 VISTAS + CONFIGURACIÓN ====================
-const TOP_VIEWS = ['devices', 'checking', 'recorder', 'analysis', 'settings'];
+// ==================== GESTIÓN DE TEMA CLARO / OSCURO (CLARO POR DEFECTO) ====================
+function applyTheme(theme, persist = false) {
+  const th = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', th);
+  try { localStorage.setItem('belap_theme', th); } catch {}
+  const btn = $('themeToggleBtn');
+  if (btn) btn.title = th === 'dark' ? 'Cambiar a Tema Claro' : 'Cambiar a Tema Oscuro';
+  if ($('themeIconMoon')) $('themeIconMoon').hidden = (th === 'dark');
+  if ($('themeIconSun')) $('themeIconSun').hidden = (th !== 'dark');
+  const sel = $('cfgThemeSel');
+  if (sel) sel.value = th;
+  if (persist) {
+    api('api/hal/config', 'POST', JSON.stringify({ theme: th })).catch(() => {});
+  }
+}
+window.Studio.applyTheme = applyTheme;
+
+function updateGlobalSimBanner(simList) {
+  const list = Array.isArray(simList) ? simList : [];
+  const banner = $('globalSimBanner');
+  const detail = $('globalSimDetail');
+  if (!banner) return;
+  banner.hidden = list.length === 0;
+  if (detail) {
+    detail.textContent = list.length
+      ? '· ' + list.map(s => `${s.display_name || s.device_type} (${s.name})`).join(' · ')
+      : '';
+  }
+}
+window.Studio.updateGlobalSimBanner = updateGlobalSimBanner;
+
+if ($('themeToggleBtn')) {
+  $('themeToggleBtn').onclick = () => {
+    const cur = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark', true);
+  };
+}
+
+// ==================== NAVEGACIÓN CLÍNICA DE ESCRITORIO ====================
+const TOP_VIEWS = ['devices', 'checking', 'recorder', 'analysis', 'settings', 'simulator'];
 const ANALYSIS_SUBVIEWS = {
   manager: 'subview-manager',
   eeg: 'view-eeg',
@@ -132,6 +170,7 @@ function switchView(viewName) {
   if (viewName === 'recorder' && window.Studio.onEnterRecorder) window.Studio.onEnterRecorder();
   if (viewName === 'analysis') switchAnalysisTab(AppState.analysisTab || 'manager');
   if (viewName === 'settings' && window.Studio.onEnterSettings) window.Studio.onEnterSettings();
+  if (viewName === 'simulator' && window.Studio.onEnterSimulator) window.Studio.onEnterSimulator();
 }
 window.Studio.switchView = switchView;
 
@@ -483,6 +522,26 @@ if ($('historyDrawerBackdrop')) $('historyDrawerBackdrop').onclick = e => {
   if (e.target === $('historyDrawerBackdrop')) $('historyDrawerBackdrop').hidden = true;
 };
 
+// Auto-descubrimiento LSL ligero en segundo plano (reduce fricción manual)
+let bgLslTimer = null;
+function startBackgroundLslDiscovery() {
+  if (bgLslTimer) return;
+  bgLslTimer = setInterval(() => {
+    if (document.hidden) return;
+    const v = AppState.currentView;
+    if (v === 'devices' || v === 'checking' || v === 'recorder') {
+      window.Studio.refrescarStreamsLslSilencioso?.();
+    }
+  }, 4000);
+}
+
 window.addEventListener('DOMContentLoaded', () => {
+  let initialTheme = 'light';
+  try {
+    const saved = localStorage.getItem('belap_theme');
+    if (saved === 'dark' || saved === 'light') initialTheme = saved;
+  } catch {}
+  applyTheme(initialTheme, false);
   switchView('devices');
+  startBackgroundLslDiscovery();
 });

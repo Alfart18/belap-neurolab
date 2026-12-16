@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,7 @@
 <body>
 
 <div class="clinic-shell">
-  <!-- ==================== BARRA SUPERIOR DE PRECISIÓN ==================== -->
+  <!-- ==================== BARRA SUPERIOR DE ESCRITORIO ==================== -->
   <header class="clinic-header">
     <div class="clinic-brand-left">
       <span class="brand-icon" aria-hidden="true">
@@ -34,18 +34,36 @@
       </button>
       <button type="button" class="nav-pill" data-view="analysis"><span class="nav-step-num">04</span>Análisis y Datos</button>
       <button type="button" class="nav-pill" data-view="settings">Configuración</button>
+      <button type="button" class="nav-pill nav-pill-subtle" data-view="simulator">Simulador</button>
     </nav>
 
     <div class="clinic-brand">
+      <button type="button" class="sys-health-btn" id="sysHealthBtn" title="Estado del equipo y requisitos de adquisición">
+        <span class="sys-dot" id="sysHealthDot"></span>
+        <span id="sysHealthText">Listo</span>
+      </button>
       <span class="badge" id="lslEngineBadge">liblsl</span>
+      <button type="button" class="btn-sm theme-toggle-btn" id="themeToggleBtn" title="Cambiar a Tema Oscuro" aria-label="Alternar tema Claro / Oscuro">
+        <svg id="themeIconMoon" width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13.2 10.4A5.5 5.5 0 0 1 5.6 2.8a5.8 5.8 0 1 0 7.6 7.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <svg id="themeIconSun" width="13" height="13" viewBox="0 0 16 16" fill="none" hidden><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      </button>
       <button type="button" class="btn-sm btn-ghost" id="openHistoryBtn">Historial</button>
     </div>
   </header>
 
+  <!-- Franja fija global visible únicamente cuando el Simulador está activo -->
+  <div id="globalSimBanner" class="sim-banner" hidden>
+    <div class="sim-banner-left">
+      <span>MODO SIMULACIÓN ACTIVO — Datos sintéticos (no clínico)</span>
+      <span class="mono" id="globalSimDetail" style="font-weight:500;opacity:0.9"></span>
+    </div>
+    <button type="button" class="btn-sm btn-danger" id="globalSimStopBtn">Detener simulación</button>
+  </div>
+
   <main class="clinic-main">
     <div class="view-wrap">
 
-      <!-- ==================== VISTA 1: DISPOSITIVOS Y ESTUDIO ==================== -->
+      <!-- ==================== VISTA 1: DISPOSITIVOS Y ESTUDIO (100% HARDWARE REAL) ==================== -->
       <section id="view-devices">
         <div class="study-toolbar">
           <div>
@@ -61,20 +79,47 @@
             <input type="text" id="studySesIn" value="S001" placeholder="S001">
           </div>
           <div class="row" style="justify-content:flex-end;flex-wrap:wrap">
-            <button type="button" class="btn-primary" id="studySaveBtn">Guardar estudio</button>
-            <button type="button" id="halOpenBtBtn">Emparejar Bluetooth</button>
-            <button type="button" id="halPcCheckBtn">Verificar PC</button>
+            <button type="button" class="btn-ghost" id="toggleDemoBtn">Demográficos ▾</button>
+            <button type="button" id="studySaveBtn">Guardar sesión</button>
+            <button type="button" class="btn-primary" id="openConnectionsBtn">Comprobar conexiones</button>
           </div>
         </div>
 
-        <div id="halPcCheckMsg" class="status-bar" hidden></div>
+        <!-- Datos demográficos opcionales (sincronizados con SQLite belap_research.db) -->
+        <div id="studyDemoBar" class="demo-bar" hidden>
+          <div>
+            <label class="field-lbl">Edad (opcional)</label>
+            <input type="number" id="studyAgeIn" min="5" max="110" placeholder="Ej. 24">
+          </div>
+          <div>
+            <label class="field-lbl">Género / Sexo</label>
+            <select id="studySexIn">
+              <option value="">No especificado</option>
+              <option value="F">Femenino</option>
+              <option value="M">Masculino</option>
+              <option value="O">Otro</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-lbl">Lateralidad</label>
+            <select id="studyHandIn">
+              <option value="">No especificada</option>
+              <option value="Diestro">Diestro</option>
+              <option value="Zurdo">Zurdo</option>
+              <option value="Ambidiestro">Ambidiestro</option>
+            </select>
+          </div>
+          <div class="muted" style="padding-bottom:5px">
+            Opcional: se guarda automáticamente en la tabla de participantes de <code>belap_research.db</code> al pulsar <strong>Guardar sesión</strong>.
+          </div>
+        </div>
 
         <div class="devices-split">
           <div class="pane-section">
             <div class="card-head">
               <div>
-                <div class="section-kicker">Inventario de hardware</div>
-                <h3>Sensores disponibles <span class="muted mono" id="halDevCountLbl" style="margin-left:6px">0 equipos</span></h3>
+                <div class="section-kicker">Inventario de hardware unificado</div>
+                <h3>Dispositivos del laboratorio <span class="muted mono" id="halDevCountLbl" style="margin-left:6px">0 equipos</span></h3>
               </div>
               <button type="button" class="btn-sm btn-primary" id="halAddDevBtn">+ Añadir dispositivo</button>
             </div>
@@ -84,89 +129,19 @@
           <div class="pane-section">
             <div class="card-head">
               <div>
-                <div class="section-kicker">Asignación de sesión</div>
-                <h3>Participantes y sensores activos</h3>
+                <div class="section-kicker">Asignación de sesión activa</div>
+                <h3>Sensores asignados y estado LSL</h3>
               </div>
-              <span class="badge" id="halSimBadge">Apagado</span>
+              <span class="badge" id="autoLslStateBadge">Auto-LSL activo</span>
             </div>
-            <div id="halAssignedList" class="flat-list" style="margin-bottom:14px"></div>
-
-            <!-- Puente LSL Nativo para Tobii Pro Spark (60 / 33 Hz) -->
-            <div class="sim-panel" style="margin-top:0;margin-bottom:14px">
-              <div class="row" style="justify-content:space-between;margin-bottom:6px">
-                <label class="field-lbl" style="margin:0">Puente LSL Nativo · Tobii Pro Spark (USB)</label>
-                <span class="badge" id="tobiiBridgeBadge">Detenido</span>
-              </div>
-              <div class="row" style="gap:6px;flex-wrap:wrap">
-                <select id="tobiiBridgeFreqSel" style="width:92px" title="Frecuencia Tobii Pro Spark">
-                  <option value="60" selected>60 Hz</option>
-                  <option value="33">33 Hz</option>
-                </select>
-                <button type="button" class="btn-sm btn-primary" id="tobiiBridgeStartBtn">Iniciar puente LSL</button>
-                <button type="button" class="btn-sm btn-danger" id="tobiiBridgeStopBtn" hidden>Detener</button>
-                <button type="button" class="btn-sm btn-ghost" id="tobiiBridgeCfgToggle">Entorno Python 3.10 ▾</button>
-              </div>
-              <div id="tobiiBridgeCfgBox" style="margin-top:7px" hidden>
-                <label class="field-lbl">Ruta a python.exe con <code>tobii-research</code> (opcional si Python principal &gt; 3.10)</label>
-                <input type="text" id="tobiiBridgePyIn" placeholder="Ej. C:\tobii_env\Scripts\python.exe">
-              </div>
-              <div class="muted mono" id="tobiiBridgeMsg" style="margin-top:5px;font-size:11px">Stream LSL: TobiiPro_Spark_Gaze (9 ch: mirada L/R, pupila L/R, validez, timestamp)</div>
-            </div>
-
-            <div class="sim-panel">
-              <label class="field-lbl">Simulador de señales LSL (pruebas sin hardware físico)</label>
-              <div class="row">
-                <select id="halSimProfileSel" style="flex:1"></select>
-                <button type="button" class="btn-sm" id="halSimStartBtn">Iniciar simulador</button>
-                <button type="button" class="btn-sm btn-danger" id="halSimStopBtn" hidden>Detener</button>
-              </div>
-              <div id="halSimControls" style="margin-top:8px" hidden>
-                <div class="row" style="flex-wrap:wrap;gap:5px;margin-bottom:4px">
-                  <span class="muted">Simular impedancia Ch 1:</span>
-                  <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
-                  <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
-                  <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
-                  <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
-                </div>
-                <div class="muted mono" id="halSimStatusTxt"></div>
-              </div>
-            </div>
+            <div id="halAssignedList" class="flat-list"></div>
           </div>
         </div>
 
-        <details class="hw-diag-bar">
-          <summary>
-            <span>Diagnóstico de Hardware Local · Bluetooth · Puertos COM · Tobii Pro Glasses 3</span>
-            <span class="muted">Desplegar ▾</span>
-          </summary>
-          <div style="margin-top:10px;padding-bottom:6px">
-            <div class="row" style="justify-content:space-between;margin-bottom:10px">
-              <div class="row" style="flex-wrap:wrap">
-                <span class="badge" id="btAdapterBadge">Sin escanear</span>
-                <span class="badge" id="bitbrainProcBadge">Puente Bitbrain: sin verificar</span>
-                <span class="badge" id="tobiiProcBadge">Tobii Manager: sin verificar</span>
-              </div>
-              <button type="button" class="btn-sm" id="scanHwBtn">Escanear hardware</button>
-            </div>
-            <div class="ab-grid" style="margin-bottom:0">
-              <div id="btDeviceList" class="flat-list"></div>
-              <div>
-                <div id="comPortList" class="flat-list" style="margin-bottom:8px"></div>
-                <div class="row">
-                  <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="IP Tobii G3">
-                  <button type="button" class="btn-sm" id="checkTobiiIpBtn">Verificar Tobii G3</button>
-                </div>
-                <div class="muted" id="tobiiNetStatus" style="margin-top:5px"></div>
-              </div>
-            </div>
-            <div id="hwScanError" class="muted" style="color:var(--danger);margin-top:6px" hidden></div>
-          </div>
-        </details>
-
-        <div id="devStatusBar" class="status-bar">Configura tus sensores o activa el Modo Simulador y avanza a Verificación de Sensores.</div>
+        <div id="devStatusBar" class="status-bar">Gestiona tus equipos Bitbrain y Tobii Pro en el inventario unificado o pulsa Comprobar conexiones.</div>
 
         <div class="footer-nav-bar">
-          <span class="muted">Paso 1 de 3 · Configuración de estudio y dispositivos</span>
+          <span class="muted">Paso 1 de 3 · Configuración de sesión e inventario de hardware</span>
           <button type="button" class="btn-primary" id="goCheckingBtn">Siguiente: Verificación Sensores →</button>
         </div>
       </section>
@@ -272,7 +247,7 @@
           </div>
 
           <!-- ZONA DERECHA: FILTROS + OSCILOSCOPIO 4K HiDPI A PANTALLA COMPLETA -->
-          <div class="scope-pane">
+          <div class="scope-pane" id="scopePane">
             <div class="scope-toolbar">
               <div class="filter-strip">
                 <select id="vfNotchSel" title="Notch (solo visualización)">
@@ -301,6 +276,7 @@
                   <option value="2">2×</option>
                   <option value="4">4×</option>
                 </select>
+                <button type="button" class="btn-sm" id="scopeBgToggleBtn" title="Alternar lienzo oscuro/claro del osciloscopio">Lienzo: Oscuro</button>
               </div>
               <div class="row mono" style="gap:10px;font-size:11px;color:var(--muted)">
                 <span id="scopeCursorReadout">Ventana 7.0 s</span>
@@ -1262,10 +1238,17 @@
           <div class="card-head" style="margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)">
             <div>
               <div class="section-kicker">Preferencias del laboratorio</div>
-              <h2 style="font-size:15px;margin-top:2px">Configuración Global de Adquisición y Exportación</h2>
+              <h2 style="font-size:15px;margin-top:2px">Configuración Global de Apariencia, Adquisición y Exportación</h2>
             </div>
           </div>
           <div class="param-grid" style="margin-top:0;margin-bottom:18px">
+            <div>
+              <label class="field-lbl">Tema de interfaz</label>
+              <select id="cfgThemeSel">
+                <option value="light" selected>Tema Claro (Escritorio científico · predeterminado)</option>
+                <option value="dark">Tema Oscuro (Clínico sobrio)</option>
+              </select>
+            </div>
             <div>
               <label class="field-lbl">Frecuencia de red eléctrica (Notch por defecto)</label>
               <select id="cfgPowerLineSel">
@@ -1292,6 +1275,40 @@
         </div>
       </section>
 
+      <!-- ==================== VISTA 6: MODO ENTRENAMIENTO / SIMULADOR ==================== -->
+      <section id="view-simulator" hidden>
+        <div class="sim-view-wrap">
+          <div class="card">
+            <div class="card-head" style="padding-bottom:10px;border-bottom:1px solid var(--border)">
+              <div>
+                <div class="section-kicker">Entorno de entrenamiento y pruebas</div>
+                <h2 style="font-size:15px;margin-top:2px">Simulador de Señales LSL (Sin hardware físico)</h2>
+              </div>
+              <span class="badge" id="halSimBadge">Apagado</span>
+            </div>
+            <p class="muted" style="margin:0 0 12px">
+              Genera streams LSL sintéticos compatibles con <code>02 Verificación Sensores</code>, <code>03 Grabación y Marcadores</code> y <code>04 Análisis</code>. Cuando está encendido, se muestra una franja superior de advertencia para evitar confundir datos sintéticos con registros clínicos reales.
+            </p>
+            <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <select id="halSimProfileSel" style="flex:1;min-width:240px"></select>
+              <button type="button" class="btn-primary" id="halSimStartBtn">Iniciar simulador</button>
+              <button type="button" class="btn-danger" id="halSimStopBtn" hidden>Detener simulador</button>
+            </div>
+            <div id="halSimControls" style="padding-top:10px;border-top:1px solid var(--border)" hidden>
+              <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+                <span class="muted">Simular impedancia en Canal 1:</span>
+                <button type="button" class="btn-sm" id="halSimQOkBtn">Óptima (1)</button>
+                <button type="button" class="btn-sm" id="halSimQWarnBtn">Aceptable (2)</button>
+                <button type="button" class="btn-sm" id="halSimQBadBtn">Mala (3)</button>
+                <button type="button" class="btn-sm" id="halSimQSatBtn">Saturada (4)</button>
+              </div>
+              <div class="muted mono" id="halSimStatusTxt"></div>
+            </div>
+          </div>
+          <div id="simStatusBar" class="status-bar">El simulador arranca apagado por defecto. Selecciona un perfil si deseas practicar sin equipos físicos.</div>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
@@ -1313,31 +1330,147 @@
   </aside>
 </div>
 
-<!-- Modal Configuración de Dispositivo -->
-<div id="halDeviceModal" class="drawer-backdrop" hidden>
-  <div class="card" style="width:min(540px,94vw);margin:auto;max-height:90vh;overflow:auto">
-    <div class="card-head"><h3 id="hmModalTitle">Añadir dispositivo</h3><button type="button" class="btn-sm btn-ghost" id="hmCancelBtn">Cerrar</button></div>
-    <input type="hidden" id="hmUuidIn">
-    <label class="field-lbl">Modelo de equipo (15 perfiles EEG/Biosignals + Tobii Pro)</label>
-    <select id="hmTypeSel" style="margin-bottom:8px"></select>
-    <div class="param-grid" style="margin-top:0;margin-bottom:8px">
-      <div><label class="field-lbl">Nombre</label><input type="text" id="hmNameIn" placeholder="diadem_01"></div>
-      <div><label class="field-lbl">Serial (ID)</label><input type="text" id="hmSerialIn" placeholder="BBT-E12-AAB001"></div>
+<!-- Modal: Comprobar conexiones (Bluetooth · USB · Wi-Fi / LAN) -->
+<div id="connectionsModal" class="modal-backdrop" hidden>
+  <div class="desktop-modal">
+    <div class="desktop-modal-head">
+      <h3>Comprobar conexiones de hardware</h3>
+      <div class="row">
+        <button type="button" class="btn-sm" id="scanHwBtn">Actualizar escaneo</button>
+        <button type="button" class="btn-sm btn-ghost" id="closeConnectionsBtn">Cerrar</button>
+      </div>
     </div>
-    <div id="hmSerialSecRow" style="margin-bottom:8px" hidden><label class="field-lbl">Serial secundario (64 ch)</label><input type="text" id="hmSerialSecIn" placeholder="BBT-E32-AAB002"></div>
-    <div class="param-grid" style="margin-top:0;margin-bottom:8px">
-      <div><label class="field-lbl">Participante asignado</label><input type="text" id="hmParticipantIn" placeholder="P001"></div>
-      <div><label class="field-lbl">Orden visual</label><select id="hmOrderSel"><option value="anatomic">Anatómico (frontal → occipital)</option><option value="sensor">Por número de sensor</option></select></div>
+    <div class="modal-tabs" id="connModalTabs">
+      <button type="button" class="modal-tab-btn active" data-ctab="bt">Bluetooth (Bitbrain)</button>
+      <button type="button" class="modal-tab-btn" data-ctab="usb">USB (Tobii Pro Spark)</button>
+      <button type="button" class="modal-tab-btn" data-ctab="lan">Wi-Fi / LAN (Glasses 3)</button>
     </div>
-    <label class="field-lbl">Señales habilitadas</label>
-    <div id="hmSignalsWrap" class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:8px"></div>
-    <div id="hmLayoutRow" style="margin-bottom:8px" hidden><label class="field-lbl">Layout 10-10 personalizado</label><textarea id="hmLayoutIn" style="min-height:56px;font-family:monospace;font-size:11.5px"></textarea></div>
-    <div class="row" style="gap:16px;margin-bottom:8px">
-      <label class="switch-row"><input type="checkbox" id="hmSdChk"> Respaldo SD</label>
-      <label class="switch-row"><input type="checkbox" id="hmLslChk" checked> Emitir por LSL</label>
+    <div class="desktop-modal-body">
+      <div id="conn-pane-bt">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px">
+          <div class="row" style="flex-wrap:wrap">
+            <span class="badge" id="btAdapterBadge">Sin escanear</span>
+            <span class="badge" id="bitbrainProcBadge">Puente Bitbrain: sin verificar</span>
+          </div>
+          <button type="button" class="btn-sm btn-primary" id="halOpenBtBtn">Abrir Bluetooth de Windows</button>
+        </div>
+        <div id="btDeviceList" class="flat-list"></div>
+      </div>
+
+      <div id="conn-pane-usb" hidden>
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px">
+          <div class="row" style="flex-wrap:wrap">
+            <span class="badge" id="tobiiProcBadge">Tobii Manager: sin verificar</span>
+            <span class="badge" id="tobiiBridgeBadge">Puente SDK: Detenido</span>
+          </div>
+          <div class="row" style="gap:6px">
+            <select id="tobiiBridgeFreqSel" style="width:84px">
+              <option value="60" selected>60 Hz</option>
+              <option value="33">33 Hz</option>
+            </select>
+            <button type="button" class="btn-sm btn-primary" id="tobiiBridgeStartBtn">Iniciar captura LSL</button>
+            <button type="button" class="btn-sm btn-danger" id="tobiiBridgeStopBtn" hidden>Detener</button>
+          </div>
+        </div>
+        <div style="margin-bottom:10px">
+          <label class="field-lbl">Ruta a python.exe con <code>tobii-research</code> (opcional si Python principal &gt; 3.10)</label>
+          <input type="text" id="tobiiBridgePyIn" placeholder="Ej. C:\tobii_env\Scripts\python.exe">
+        </div>
+        <div class="muted mono" id="tobiiBridgeMsg" style="margin-bottom:10px;font-size:11.5px">Stream LSL: TobiiPro_Spark_Gaze (9 ch normalizados 0–1)</div>
+        <label class="field-lbl">Dispositivos USB Tobii y puertos COM detectados</label>
+        <div id="comPortList" class="flat-list"></div>
+      </div>
+
+      <div id="conn-pane-lan" hidden>
+        <label class="field-lbl">Dirección IP de Tobii Pro Glasses 3 (Wi-Fi / LAN)</label>
+        <div class="row" style="margin-bottom:10px">
+          <input type="text" id="tobiiIpInput" value="192.168.75.51" style="flex:1" placeholder="192.168.75.51">
+          <button type="button" class="btn-sm btn-primary" id="checkTobiiIpBtn">Verificar Tobii G3</button>
+        </div>
+        <div class="muted" id="tobiiNetStatus">Pulsa Verificar Tobii G3 para comprobar acceso REST (<code>/rest/system</code>).</div>
+      </div>
+
+      <div id="hwScanError" class="status-bar err" style="margin-top:10px" hidden></div>
     </div>
-    <div id="hmNotesLbl" class="muted" style="font-size:11.5px;margin-bottom:10px"></div>
-    <div class="row" style="justify-content:flex-end"><button type="button" class="btn-sm btn-primary" id="hmSaveBtn">Guardar dispositivo</button></div>
+  </div>
+</div>
+
+<!-- Modal: Se requieren ajustes en el equipo (validación silenciosa al arranque) -->
+<div id="startupCheckModal" class="modal-backdrop" hidden>
+  <div class="desktop-modal" style="width:min(520px,94vw)">
+    <div class="desktop-modal-head">
+      <h3 id="startupCheckTitle">Se requieren ajustes en el equipo</h3>
+      <button type="button" class="btn-sm btn-ghost" id="startupCloseBtn">Cerrar</button>
+    </div>
+    <div class="desktop-modal-body">
+      <p class="muted" id="startupCheckIntro" style="margin:0 0 10px">
+        La verificación automática al inicio detectó las siguientes observaciones antes de adquirir señales reales:
+      </p>
+      <ul id="startupIssueList" class="check-issue-list"></ul>
+    </div>
+    <div class="desktop-modal-foot">
+      <button type="button" class="btn-sm" id="startupRecheckBtn">Volver a comprobar</button>
+      <button type="button" class="btn-sm btn-primary" id="startupDismissBtn">Entendido</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Añadir / Editar Dispositivo en Inventario Unificado -->
+<div id="halDeviceModal" class="modal-backdrop" hidden>
+  <div class="desktop-modal" style="width:min(560px,95vw)">
+    <div class="desktop-modal-head">
+      <h3 id="hmModalTitle">Añadir dispositivo</h3>
+      <button type="button" class="btn-sm btn-ghost" id="hmCancelBtn">Cerrar</button>
+    </div>
+    <div class="desktop-modal-body">
+      <input type="hidden" id="hmUuidIn">
+      <div class="param-grid" style="margin-top:0;margin-bottom:10px">
+        <div>
+          <label class="field-lbl">Categoría</label>
+          <select id="hmCatSel">
+            <option value="all">Todas las categorías</option>
+            <option value="eeg">EEG (Diadem / Versatile)</option>
+            <option value="biosignal">Bioseñales (Bitbrain Ring / Bio)</option>
+            <option value="eye_tracking">Eye Tracking (Tobii Pro)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Modelo de equipo</label>
+          <select id="hmTypeSel"></select>
+        </div>
+      </div>
+      <div class="param-grid" style="margin-top:0;margin-bottom:6px">
+        <div><label class="field-lbl">Nombre</label><input type="text" id="hmNameIn" placeholder="diadem_01"></div>
+        <div>
+          <label class="field-lbl">Código / Serial oficial</label>
+          <input type="text" id="hmSerialIn" placeholder="BBT-E12-001">
+        </div>
+      </div>
+      <div id="hmSerialHint" class="muted mono" style="font-size:11px;margin-bottom:8px"></div>
+      <div id="hmSerialSecRow" style="margin-bottom:8px" hidden><label class="field-lbl">Serial secundario (64 ch)</label><input type="text" id="hmSerialSecIn" placeholder="BBT-E32-002"></div>
+      <div id="hmHostRow" style="margin-bottom:8px" hidden><label class="field-lbl">IP / Host Tobii Pro Glasses 3</label><input type="text" id="hmHostIn" value="192.168.75.51" placeholder="192.168.75.51"></div>
+      <div id="hmFreqRow" style="margin-bottom:8px" hidden>
+        <label class="field-lbl">Frecuencia de muestreo Tobii Pro Spark</label>
+        <select id="hmFreqSel"><option value="60">60 Hz</option><option value="33">33 Hz</option></select>
+      </div>
+      <div class="param-grid" style="margin-top:0;margin-bottom:8px">
+        <div><label class="field-lbl">Participante asignado</label><input type="text" id="hmParticipantIn" placeholder="P001"></div>
+        <div><label class="field-lbl">Orden visual</label><select id="hmOrderSel"><option value="anatomic">Anatómico (frontal → occipital)</option><option value="sensor">Por número de sensor</option></select></div>
+      </div>
+      <label class="field-lbl">Señales habilitadas</label>
+      <div id="hmSignalsWrap" class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:8px"></div>
+      <div id="hmLayoutRow" style="margin-bottom:8px" hidden><label class="field-lbl">Layout 10-10 personalizado</label><textarea id="hmLayoutIn" style="min-height:56px;font-family:monospace;font-size:11.5px"></textarea></div>
+      <div class="row" style="gap:16px;margin-bottom:8px">
+        <label class="switch-row"><input type="checkbox" id="hmSdChk"> Respaldo SD</label>
+        <label class="switch-row"><input type="checkbox" id="hmLslChk" checked> Emitir por LSL</label>
+      </div>
+      <div id="hmNotesLbl" class="muted" style="font-size:11.5px"></div>
+      <div id="hmFormError" class="status-bar err" style="margin-top:8px" hidden></div>
+    </div>
+    <div class="desktop-modal-foot">
+      <button type="button" class="btn-sm" id="hmCancelFootBtn">Cancelar</button>
+      <button type="button" class="btn-sm btn-primary" id="hmSaveBtn">Guardar dispositivo</button>
+    </div>
   </div>
 </div>
 

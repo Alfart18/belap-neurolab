@@ -151,6 +151,73 @@ class ResearchRepository:
             row = conn.execute("SELECT * FROM participants WHERE id = ?", (cur.lastrowid,)).fetchone()
             return dict(row)
 
+    def upsert_participant(
+        self,
+        code: str,
+        study_id: int | None = None,
+        study_code: str = "",
+        age: int | None = None,
+        sex: str = "",
+        handedness: str = "",
+        notes: str = "",
+    ) -> dict:
+        """Inserta o actualiza un participante (incluyendo datos demográficos opcionales) sin error de duplicado."""
+        code_c = str(code or "").strip().upper()[:32]
+        if not code_c:
+            raise ValueError("El código anónimo del participante es obligatorio (ej. P001).")
+        now = datetime.now().isoformat(timespec="seconds")
+        age_val = int(age) if (age is not None and str(age).strip() != "") else None
+        sex_c = str(sex or "").strip()
+        hand_c = str(handedness or "").strip()
+        notes_c = str(notes or "").strip()
+
+        with self._lock, self._connect() as conn:
+            resolved_study_id = study_id
+            if resolved_study_id is None and study_code:
+                sc = str(study_code).strip().upper()[:32]
+                srow = conn.execute("SELECT id FROM studies WHERE UPPER(code) = ?", (sc,)).fetchone()
+                if srow:
+                    resolved_study_id = int(srow["id"])
+                else:
+                    cur_s = conn.execute(
+                        "INSERT INTO studies (code, title, description, created_at) VALUES (?, ?, ?, ?)",
+                        (sc, str(study_code).strip()[:140], "Creado automáticamente desde sesión.", now),
+                    )
+                    resolved_study_id = int(cur_s.lastrowid)
+            if resolved_study_id is None:
+                srow = conn.execute("SELECT id FROM studies ORDER BY id ASC LIMIT 1").fetchone()
+                if srow:
+                    resolved_study_id = int(srow["id"])
+
+            existing = conn.execute(
+                "SELECT * FROM participants WHERE study_id IS ? AND UPPER(code) = ?",
+                (resolved_study_id, code_c),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE participants
+                    SET age = COALESCE(?, age),
+                        sex = CASE WHEN ? != '' THEN ? ELSE sex END,
+                        handedness = CASE WHEN ? != '' THEN ? ELSE handedness END,
+                        notes = CASE WHEN ? != '' THEN ? ELSE notes END
+                    WHERE id = ?
+                    """,
+                    (age_val, sex_c, sex_c, hand_c, hand_c, notes_c, notes_c, int(existing["id"])),
+                )
+                row = conn.execute("SELECT * FROM participants WHERE id = ?", (int(existing["id"]),)).fetchone()
+                return dict(row)
+
+            cur = conn.execute(
+                """
+                INSERT INTO participants (study_id, code, age, sex, handedness, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (resolved_study_id, code_c, age_val, sex_c, hand_c, notes_c, now),
+            )
+            row = conn.execute("SELECT * FROM participants WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
     # ---- Sesiones ----
     def list_sessions(self, study_id: int | None = None) -> list[dict]:
         with self._lock, self._connect() as conn:

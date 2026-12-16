@@ -583,13 +583,13 @@ def iniciar_servidor(
                 return self.json_resp(audit)
 
             # ---- Gestión de Estudios, Participantes y Sesiones (SQLite) ----
-            if len(p) == 3 and p[0] == "api" and p[1] == "research" and self.command == "POST":
+            if len(p) >= 3 and p[0] == "api" and p[1] == "research" and self.command == "POST":
                 clen = int(self.headers.get("Content-Length", "0"))
                 req = json.loads(self.rfile.read(clen)) if clen > 0 else {}
-                if p[2] == "studies":
+                if len(p) == 3 and p[2] == "studies":
                     st_row = repo.create_study(req.get("code", ""), req.get("title", ""), req.get("description", ""))
                     return self.json_resp({"ok": True, "study": st_row, "studies": repo.list_studies()})
-                if p[2] == "participants":
+                if len(p) == 3 and p[2] == "participants":
                     p_row = repo.create_participant(
                         code=req.get("code", ""),
                         study_id=req.get("study_id"),
@@ -599,7 +599,18 @@ def iniciar_servidor(
                         notes=req.get("notes", ""),
                     )
                     return self.json_resp({"ok": True, "participant": p_row, "participants": repo.list_participants()})
-                if p[2] == "sessions":
+                if len(p) == 4 and p[2] == "participants" and p[3] == "upsert":
+                    p_row = repo.upsert_participant(
+                        code=req.get("code", ""),
+                        study_id=req.get("study_id"),
+                        study_code=req.get("study_code", ""),
+                        age=req.get("age"),
+                        sex=req.get("sex", ""),
+                        handedness=req.get("handedness", ""),
+                        notes=req.get("notes", ""),
+                    )
+                    return self.json_resp({"ok": True, "participant": p_row, "participants": repo.list_participants()})
+                if len(p) == 3 and p[2] == "sessions":
                     s_row = repo.create_session(
                         participant_code=req.get("participant_code", "P001"),
                         study_id=req.get("study_id"),

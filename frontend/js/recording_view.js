@@ -404,6 +404,8 @@
   // ==================== VISTA CONFIGURACIÓN GLOBAL ====================
   function renderSettingsPanel(cfg) {
     if (!cfg) return;
+    if ($('cfgThemeSel')) $('cfgThemeSel').value = cfg.theme || 'light';
+    if (cfg.theme) window.Studio.applyTheme?.(cfg.theme, false);
     $('cfgPowerLineSel').value = String(cfg.power_line_freq || 60);
     $('cfgCsvModeSel').value = cfg.csv_export_mode || 'full';
     const wrap = $('cfgMarkersWrap');
@@ -442,15 +444,18 @@
       if (k) markers.push({ key: k, label: lbl || `MARKER_${i + 1}` });
     }
     try {
+      const themeVal = $('cfgThemeSel')?.value || 'light';
       const res = await (await api('api/hal/config', 'POST', JSON.stringify({
+        theme: themeVal,
         power_line_freq: Number($('cfgPowerLineSel').value || 60),
         csv_export_mode: $('cfgCsvModeSel').value || 'full',
         markers,
       }))).json();
       window.Studio.halConfig = res.config;
+      window.Studio.applyTheme?.(res.config.theme || themeVal, false);
       renderSettingsPanel(res.config);
       if ($('cfgStatusBar')) {
-        $('cfgStatusBar').textContent = `Configuración guardada (${res.config.power_line_freq} Hz · CSV-${res.config.csv_export_mode} · ${markers.length} atajos).`;
+        $('cfgStatusBar').textContent = `Configuración guardada (Tema ${res.config.theme === 'dark' ? 'Oscuro' : 'Claro'} · ${res.config.power_line_freq} Hz · CSV-${res.config.csv_export_mode} · ${markers.length} atajos).`;
         $('cfgStatusBar').classList.remove('err');
       }
     } catch (err) {
@@ -486,10 +491,24 @@
     }
   }
 
+  let silentRefreshInFlight = false;
+  async function refrescarStreamsLslSilencioso() {
+    if (isRecording || silentRefreshInFlight) return;
+    silentRefreshInFlight = true;
+    try {
+      const res = await (await api('api/lsl/refresh', 'POST', JSON.stringify({ timeout: 0.45 }))).json();
+      if (res.status) aplicarEstadoLsl(res.status);
+      window.Studio.onLslStreamsUpdated?.(knownStreams);
+      window.Studio.renderCheckingDeviceList?.();
+    } catch {}
+    finally { silentRefreshInFlight = false; }
+  }
+
   window.Studio.knownStreams = () => knownStreams;
   window.Studio.monitoredUids = () => monitoredUids;
   window.Studio.setMonitoredUids = u => { monitoredUids = u; };
   window.Studio.refrescarStreamsLsl = refrescarStreamsLsl;
+  window.Studio.refrescarStreamsLslSilencioso = refrescarStreamsLslSilencioso;
   window.Studio.cargarGrabaciones = cargarGrabaciones;
   window.Studio.onSettingsConfigLoaded = renderSettingsPanel;
 

@@ -38,6 +38,7 @@
   let wavePollTimer = null;
   let selectedChName = null;
   let prefer2DForEeg = false;
+  let scopeLightMode = false;
 
   let scopeW = 640;
   let scopeH = 540;
@@ -499,18 +500,32 @@
 
     const W = scopeW;
     const H = scopeH;
+    const light = scopeLightMode;
+    const pal = light
+      ? {
+          bg: '#ffffff', panel: '#f8fafc', border: '#cbd5e1', mid: '#e2e8f0',
+          label: '#334155', labelSel: '#0f52ba', muted: '#64748b', rms: '#475569',
+          selBg: 'rgba(15, 82, 186, 0.10)', stripe: 'rgba(15, 23, 42, 0.025)',
+          traceDef: '#0f52ba', traceSel: '#0c4399', traceBad: '#dc2626', dotHover: '#0f172a',
+        }
+      : {
+          bg: '#0e141b', panel: '#111827', border: 'rgba(255,255,255,0.09)', mid: 'rgba(255,255,255,0.08)',
+          label: '#cbd5e1', labelSel: '#ffffff', muted: '#76879c', rms: '#94a3b8',
+          selBg: 'rgba(47, 129, 247, 0.14)', stripe: 'rgba(255, 255, 255, 0.014)',
+          traceDef: '#f5b971', traceSel: '#58a6ff', traceBad: '#ef4444', dotHover: '#ffffff',
+        };
 
-    sctx.fillStyle = '#0b0f15';
+    sctx.fillStyle = pal.bg;
     sctx.fillRect(0, 0, W, H);
 
     const activeMon = getActiveMon();
     if (!activeMon || !activeMon.waves?.length) {
       drawCalibratedGrid(20, 12, W - 40, H - 32, 7);
-      sctx.fillStyle = '#cbd5e1';
+      sctx.fillStyle = pal.label;
       sctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
       sctx.textAlign = 'center';
       sctx.fillText('Selecciona un dispositivo activo en la barra superior para ver sus señales', W / 2, H / 2 - 6);
-      sctx.fillStyle = '#64748b';
+      sctx.fillStyle = pal.muted;
       sctx.font = '11.5px "Cascadia Code", Consolas, monospace';
       sctx.fillText('Diadema 12 ch · Gorro Versatile 32 ch · Anillo Biométrico (GSR / BVP / ACC)', W / 2, H / 2 + 14);
       sctx.textAlign = 'left';
@@ -541,15 +556,15 @@
 
       panels.forEach((p, pi) => {
         const top = topM + pi * (panelH + gap);
-        sctx.fillStyle = '#101620';
+        sctx.fillStyle = pal.panel;
         sctx.fillRect(leftPad, top, plotW, panelH);
-        sctx.strokeStyle = 'rgba(255,255,255,0.09)';
+        sctx.strokeStyle = pal.border;
         sctx.lineWidth = 1;
         sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(top) + 0.5, Math.round(plotW), Math.round(panelH));
         drawCalibratedGrid(leftPad, top, plotW, panelH, 7);
 
         const midY = Math.round(top + panelH / 2) + 0.5;
-        sctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        sctx.strokeStyle = pal.mid;
         sctx.beginPath(); sctx.moveTo(leftPad, midY); sctx.lineTo(leftPad + plotW, midY); sctx.stroke();
 
         sctx.fillStyle = p.colors[0];
@@ -635,14 +650,14 @@
     const plotH = H - plotTop - bottomAxis;
     const rowH = plotH / slice.length;
 
-    sctx.fillStyle = '#101620';
+    sctx.fillStyle = pal.panel;
     sctx.fillRect(leftPad, plotTop, plotW, plotH);
-    sctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    sctx.strokeStyle = pal.border;
     sctx.lineWidth = 1;
     sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(plotTop) + 0.5, Math.round(plotW), Math.round(plotH));
     drawCalibratedGrid(leftPad, plotTop, plotW, plotH, 7);
 
-    sctx.fillStyle = '#76879c';
+    sctx.fillStyle = pal.muted;
     sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
     for (let g = 0; g <= 7; g++) {
       const gx = leftPad + (g / 7) * plotW;
@@ -660,15 +675,15 @@
       const q = qualSlice[idx];
 
       if (isSel) {
-        sctx.fillStyle = 'rgba(47, 129, 247, 0.14)';
+        sctx.fillStyle = pal.selBg;
         sctx.fillRect(leftPad + 1, rowTop, plotW - 2, rowH);
       } else if (idx % 2 === 1) {
-        sctx.fillStyle = 'rgba(255, 255, 255, 0.014)';
+        sctx.fillStyle = pal.stripe;
         sctx.fillRect(leftPad + 1, rowTop, plotW - 2, rowH);
       }
 
       const baseY = Math.round(cy) + 0.5;
-      sctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      sctx.strokeStyle = pal.mid;
       sctx.beginPath(); sctx.moveTo(leftPad, baseY); sctx.lineTo(leftPad + plotW, baseY); sctx.stroke();
 
       // Número + punto de calidad + nombre
@@ -678,7 +693,7 @@
       sctx.fill();
 
       const chName = String(ch.label || `Ch${absIdx + 1}`).slice(0, 6);
-      sctx.fillStyle = isSel ? '#ffffff' : '#cbd5e1';
+      sctx.fillStyle = isSel ? pal.labelSel : pal.label;
       sctx.font = (isSel ? '700 ' : '600 ') + '10.5px "Cascadia Code", Consolas, monospace';
       sctx.fillText(chName, 28, cy + 3.5);
 
@@ -696,11 +711,11 @@
         pts[i] = [x, cy - dy];
       }
 
-      const traceColor = isSel ? '#58a6ff' : (q?.status === 'saturated' ? '#64748b' : (q?.status === 'bad' ? '#ef4444' : '#f5b971'));
-      drawSmoothTrace(pts, traceColor, isSel ? 1.8 : 1.3, isSel ? 6 : 2.5, null, null);
+      const traceColor = isSel ? pal.traceSel : (q?.status === 'saturated' ? '#64748b' : (q?.status === 'bad' ? pal.traceBad : pal.traceDef));
+      drawSmoothTrace(pts, traceColor, isSel ? 1.8 : 1.3, light ? 0 : (isSel ? 6 : 2.5), null, null);
 
       const rmsVal = q?.rms_uv != null ? Number(q.rms_uv) : st.rms;
-      sctx.fillStyle = q?.status === 'bad' ? '#f87171' : (isSel ? '#ffffff' : '#94a3b8');
+      sctx.fillStyle = q?.status === 'bad' ? pal.traceBad : (isSel ? pal.labelSel : pal.rms);
       sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
       sctx.fillText(`${rmsVal.toFixed(1)} µV`, leftPad + plotW + 8, cy + 3.5);
 
@@ -708,7 +723,7 @@
         const hi = Math.min(vals.length - 1, Math.max(0, Math.round(hoverFrac * (vals.length - 1))));
         const [hx, hy] = pts[hi];
         sctx.beginPath(); sctx.arc(hx, hy, 3, 0, Math.PI * 2);
-        sctx.fillStyle = '#ffffff'; sctx.fill();
+        sctx.fillStyle = pal.dotHover; sctx.fill();
         hoverInfo = `${chName}: ${(vals[hi] - st.mean).toFixed(1)} µV`;
       }
     });
@@ -804,6 +819,14 @@
 
   ['vfNotchSel', 'vfPassSel', 'vfOrderSel'].forEach(id => { $(id).onchange = aplicarFiltrosVisuales; });
   ['scopePageSel', 'scopeGainSel'].forEach(id => { $(id).onchange = drawScope; });
+  if ($('scopeBgToggleBtn')) {
+    $('scopeBgToggleBtn').onclick = () => {
+      scopeLightMode = !scopeLightMode;
+      $('scopePane')?.classList.toggle('scope-light', scopeLightMode);
+      $('scopeBgToggleBtn').textContent = scopeLightMode ? 'Lienzo: Claro' : 'Lienzo: Oscuro';
+      drawScope();
+    };
+  }
 
   window.Studio.onVisualFiltersLoaded = vf => {
     if (!vf) return;

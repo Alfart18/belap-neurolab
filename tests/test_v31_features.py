@@ -496,5 +496,50 @@ class TestPhase4MultimodalTimeline(unittest.TestCase):
             self.assertIn("faa_primary_norm_base", df_xl.columns)
 
 
+class TestV32DesktopUiUxBackend(unittest.TestCase):
+    def test_theme_persistence_and_serial_validation(self):
+        from backend.hal.catalog import DeviceConfigStore
+
+        with tempfile.TemporaryDirectory(prefix="belap_v32_cfg_") as td:
+            store = DeviceConfigStore(Path(td))
+            self.assertEqual(store.get_all()["theme"], "light")
+            cfg = store.update_settings({"theme": "dark"})
+            self.assertEqual(cfg["theme"], "dark")
+            with self.assertRaises(ValueError):
+                store.update_settings({"theme": "neon"})
+
+            # Serial válido para Bitbrain Diadem y Tobii Pro Spark
+            d1 = store.save_device({"device_type": "bth_diadem_ec", "name": "diadem_1", "serial": "BBT-E12-001"})
+            self.assertEqual(d1["serial"], "BBT-E12-001")
+            d2 = store.save_device({"device_type": "tobii_pro_spark", "name": "spark_1", "serial": "TPS-001", "frequency_hz": 60})
+            self.assertEqual(d2["serial"], "TPS-001")
+            self.assertEqual(d2["frequency_hz"], 60.0)
+            d3 = store.save_device({"device_type": "tobii_pro_glasses3", "name": "g3_1", "serial": "TG03-001", "host": "192.168.75.51"})
+            self.assertEqual(d3["host"], "192.168.75.51")
+
+            # Seriales inválidos rechazados
+            with self.assertRaises(ValueError):
+                store.save_device({"device_type": "bth_diadem_ec", "name": "bad", "serial": ""})
+            with self.assertRaises(ValueError):
+                store.save_device({"device_type": "bth_diadem_ec", "name": "bad", "serial": "WRONG-999"})
+            with self.assertRaises(ValueError):
+                store.save_device({"device_type": "tobii_pro_spark", "name": "bad", "serial": "TPS- 001!"})
+
+    def test_sqlite_participant_upsert_optional_demographics(self):
+        from backend.repository import ResearchRepository
+
+        with tempfile.TemporaryDirectory(prefix="belap_v32_sql_") as td:
+            repo = ResearchRepository(td)
+            p1 = repo.upsert_participant(code="P010", study_code="BELAP_BRAND_01", age=None, sex="", handedness="")
+            self.assertEqual(p1["code"], "P010")
+            self.assertIsNone(p1["age"])
+            # Actualizar demográficos opcionales del mismo participante sin error UNIQUE
+            p2 = repo.upsert_participant(code="P010", study_code="BELAP_BRAND_01", age=24, sex="F", handedness="Diestro")
+            self.assertEqual(p2["id"], p1["id"])
+            self.assertEqual(p2["age"], 24)
+            self.assertEqual(p2["sex"], "F")
+            self.assertEqual(p2["handedness"], "Diestro")
+
+
 if __name__ == "__main__":
     unittest.main()
