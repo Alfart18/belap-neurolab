@@ -20,10 +20,10 @@ import numpy as np
 from PIL import Image
 from plotly.offline import get_plotlyjs
 
-from .adapters import AdapterRegistry, BitbrainLSLAdapter, TobiiProScreenAdapter
+from .adapters import AdapterRegistry, BitbrainLSLAdapter, TobiiProScreenAdapter, TobiiSparkBridgeManager
 from .batch_runner import procesar_item_lote
 from .eeg_analysis import ejecutar_pipeline_eeg, exportar_eeg_excel
-from .experiments import ExperimentManager
+from .experiments import ExperimentManager, construir_cola_ejecucion
 from .exporter import consolidar_lote, exportar, listar_historial
 from .hal import (
     BITBRAIN_DEVICE_CATALOG,
@@ -35,6 +35,11 @@ from .hal import (
 )
 from .hardware import check_tobii_g3_network, scan_windows_hardware
 from .lsl_recorder import RealLSLRecorder
+from .multimodal_timeline import (
+    calcular_evolucion_temporal_multimodal,
+    exportar_timeline_csv,
+    exportar_timeline_excel,
+)
 from .parser import cargar, extraer_preview, leer_metadatos
 from .repository import ResearchRepository
 from .ring_analysis import ejecutar_pipeline_ring, exportar_ring_excel
@@ -55,6 +60,9 @@ MIME_EXTRA = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".svg": "image/svg+xml",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
     ".xdf": "application/octet-stream",
     ".xdfz": "application/gzip",
 }
@@ -96,6 +104,7 @@ def iniciar_servidor(
     adapters = AdapterRegistry()
     adapters.register(BitbrainLSLAdapter(recorder, proyecto_dir))
     adapters.register(TobiiProScreenAdapter(recorder, proyecto_dir))
+    tobii_bridge = TobiiSparkBridgeManager(proyecto_dir, lsl_engine=recorder.lsl, config_dir=salida)
 
     token = secrets.token_urlsafe(20) if usar_token else ""
     sesiones = tempfile.TemporaryDirectory(prefix="neurolab_ses_")
@@ -142,13 +151,63 @@ def iniciar_servidor(
 
         def servir_archivo(self, ruta_archivo: Path):
             mime = MIME_EXTRA.get(ruta_archivo.suffix.lower()) or mimetypes.guess_type(ruta_archivo.name)[0] or "application/octet-stream"
+            file_size = ruta_archivo.stat().st_size
+            range_hdr = self.headers.get("Range")
+
+            if range_hdr and range_hdr.startswith("bytes="):
+                spec = range_hdr[6:].split(",", 1)[0].strip()
+                try:
+                    start_s, end_s = spec.split("-", 1)
+                    if start_s == "":
+                        suffix_len = int(end_s)
+                        start = max(0, file_size - suffix_len)
+                        end = file_size - 1
+                    else:
+                        start = int(start_s)
+                        end = int(end_s) if end_s else file_size - 1
+                    if start < 0 or start >= file_size or end < start:
+                        raise ValueError("Rango fuera de límites")
+                    end = min(end, file_size - 1)
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{file_size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+
+                length = end - start + 1
+                self.send_response(206)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                try:
+                    with ruta_archivo.open("rb") as f:
+                        f.seek(start)
+                        rem = length
+                        while rem > 0:
+                            chunk = f.read(min(65536, rem))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            rem -= len(chunk)
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    pass
+                return
+
             self.send_response(200)
             self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(ruta_archivo.stat().st_size))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(file_size))
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
-            with ruta_archivo.open("rb") as f:
-                shutil.copyfileobj(f, self.wfile)
+            try:
+                with ruta_archivo.open("rb") as f:
+                    shutil.copyfileobj(f, self.wfile)
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                pass
 
         def ruta(self) -> list[str] | None:
             partes = unquote(urlsplit(self.path).path).split("/")
@@ -185,7 +244,10 @@ def iniciar_servidor(
 
             if p == ["api", "adapters", "status"]:
                 adapters.discover_all(streams=recorder.get_status().get("streams", []))
-                return self.json_resp({"adapters": adapters.status_all()})
+                return self.json_resp({"adapters": adapters.status_all(), "tobii_bridge": tobii_bridge.get_status()})
+
+            if p == ["api", "tobii", "bridge", "status"]:
+                return self.json_resp(tobii_bridge.get_status())
 
             if p == ["api", "lsl", "status"]:
                 return self.json_resp(recorder.get_status())
@@ -293,6 +355,27 @@ def iniciar_servidor(
                 self.server.client_closed = True
                 return self.json_resp({"ok": True})
 
+            # ---- Puente LSL nativo para Tobii Pro Spark (60/33 Hz) ----
+            if len(p) == 4 and p[:3] == ["api", "tobii", "bridge"] and self.command == "POST":
+                clen = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(clen)) if clen > 0 else {}
+                if p[3] == "start":
+                    st = tobii_bridge.start(
+                        python_path=req.get("python_path"),
+                        frequency_hz=float(req.get("frequency_hz") or 60.0),
+                        address=str(req.get("address") or ""),
+                        simulate=bool(req.get("simulate", False)),
+                    )
+                    if st.get("running"):
+                        try:
+                            recorder.discover_streams(timeout=0.5)
+                        except Exception:
+                            pass
+                    return self.json_resp(st)
+                if p[3] == "stop":
+                    st = tobii_bridge.stop()
+                    return self.json_resp(st)
+
             # ---- Hardware Tobii G3 en red ----
             if p == ["api", "hardware", "tobii-check"] and self.command == "POST":
                 clen = int(self.headers.get("Content-Length", "0"))
@@ -382,6 +465,36 @@ def iniciar_servidor(
                     res["excel_url"] = f"api/eeg/exports/{xl_path.name}"
                     return self.json_resp(res)
 
+                if p[2] == "timeline" and self.command == "POST":
+                    req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    source = req.get("source", "recording")
+                    fname = str(req.get("file_name") or "")
+                    if source == "upload":
+                        target = (eeg_uploads / fname).resolve()
+                        if eeg_uploads not in target.parents or not target.is_file():
+                            raise ValueError("Archivo XDF subido no encontrado.")
+                    else:
+                        target = (recorder.recordings_dir / fname).resolve()
+                        if recorder.recordings_dir not in target.parents or not target.is_file():
+                            raise ValueError(f"Grabación XDF no encontrada: {fname}")
+
+                    tl = calcular_evolucion_temporal_multimodal(
+                        target,
+                        window_s=float(req.get("window_s", 2.0)),
+                        step_s=float(req.get("step_s", 0.5)),
+                        l_freq=float(req.get("l_freq", 0.1)),
+                        h_freq=float(req.get("h_freq", 30.0)),
+                        notch_hz=float(req.get("notch_hz", 60.0)),
+                        resample_hz=float(req.get("resample_hz", 128.0)),
+                        avg_ref=bool(req.get("avg_ref", True)),
+                        artifact_uv=float(req.get("artifact_uv", 150.0)),
+                    )
+                    csv_path = exportar_timeline_csv(tl, eeg_export_dir)
+                    xl_path = exportar_timeline_excel(tl, eeg_export_dir)
+                    tl["csv_url"] = f"api/eeg/exports/{csv_path.name}"
+                    tl["excel_url"] = f"api/eeg/exports/{xl_path.name}"
+                    return self.json_resp(tl)
+
             # ---- Experimentos ----
             if len(p) >= 3 and p[0] == "api" and p[1] == "experiments":
                 if p[2] == "media" and self.command == "PUT":
@@ -401,6 +514,11 @@ def iniciar_servidor(
                     if p[2] == "run-log":
                         res = exp_mgr.save_run_log(req_json)
                         return self.json_resp({"ok": True, **res, "runs": exp_mgr.list_runs()})
+                    if p[2] == "plan":
+                        exp_obj = req_json.get("experiment") or {}
+                        part_id = str(req_json.get("participant") or "P001")
+                        queue = construir_cola_ejecucion(exp_obj, participant_id=part_id)
+                        return self.json_resp({"ok": True, "queue": queue, "participant": part_id})
 
             # ---- Adaptadores de hardware ----
             if p == ["api", "adapters", "discover"] and self.command == "POST":
@@ -794,6 +912,10 @@ def iniciar_servidor(
     class _NeuroLabHTTPServer(ThreadingHTTPServer):
         def server_close(self):
             try:
+                tobii_bridge.stop()
+            except Exception:
+                pass
+            try:
                 sim_mgr.stop_device()
             except Exception:
                 pass
@@ -803,6 +925,7 @@ def iniciar_servidor(
     servidor.sesiones = sesiones
     servidor.recorder = recorder
     servidor.sim_mgr = sim_mgr
+    servidor.tobii_bridge = tobii_bridge
     servidor.config_store = config_store
     servidor.client_seen = False
     servidor.client_closed = False

@@ -12,14 +12,22 @@ Proporciona:
 
 from __future__ import annotations
 
+import atexit
 import ctypes
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
 from typing import Any
+import weakref
 import numpy as np
 import pandas as pd
 
 from .base import DeviceAdapter
+from .tobii_lsl_bridge import TOBII_SPARK_CHANNELS, TOBII_SPARK_STREAM_NAME, run_bridge_loop
 
 
 def locate_tobii_c_sdk(project_root: Path) -> str | None:
@@ -296,3 +304,333 @@ def cargar_tobii_screen_tsv(
         "tiene_eye_openness": bool(ol.notna().any() or or_.notna().any()),
     }
     return g, m, ev, meta
+
+
+def _probe_python_has_tobii(py_exe: str) -> bool:
+    """Comprueba de forma rápida y segura si un intérprete Python externo tiene `tobii_research`."""
+    p = Path(py_exe)
+    if not p.is_file():
+        return False
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            [str(p), "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('tobii_research') else 1)"],
+            capture_output=True,
+            timeout=5,
+            creationflags=flags,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def discover_tobii_python_candidates(project_root: Path) -> list[str]:
+    """Busca entornos Python 3.10 típicos en Windows donde suele instalarse `tobii-research`."""
+    candidates: list[Path] = [
+        project_root / ".venv_tobii" / "Scripts" / "python.exe",
+        project_root / "tobii_env" / "Scripts" / "python.exe",
+        Path.home() / "tobii_env" / "Scripts" / "python.exe",
+        Path.home() / ".venv_tobii" / "Scripts" / "python.exe",
+        Path(r"C:\tobii_env\Scripts\python.exe"),
+        Path(r"C:\Python310\python.exe"),
+        Path.home() / "AppData" / "Local" / "Programs" / "Python" / "Python310" / "python.exe",
+    ]
+    found: list[str] = []
+    seen = set()
+    for c in candidates:
+        cs = str(c)
+        if cs.lower() not in seen and c.is_file():
+            seen.add(cs.lower())
+            found.append(cs)
+    return found
+
+
+class TobiiSparkBridgeManager:
+    """Gestiona el puente LSL nativo del Tobii Pro Spark (in-process o subproceso Python 3.10 aislado).
+    Registra limpieza automática mediante `atexit` para impedir procesos huérfanos bloqueando el USB.
+    """
+
+    _active_instances: "weakref.WeakSet[TobiiSparkBridgeManager]" = weakref.WeakSet()
+    _atexit_registered: bool = False
+
+    @classmethod
+    def _cleanup_all_at_exit(cls) -> None:
+        for mgr in list(cls._active_instances):
+            try:
+                mgr.stop()
+            except Exception:
+                pass
+
+    def __init__(self, project_root: str | Path, lsl_engine: Any = None, config_dir: str | Path | None = None):
+        self.project_root = Path(project_root).resolve()
+        self.lsl_engine = lsl_engine
+        self.config_path = (Path(config_dir).resolve() / "tobii_bridge_config.json") if config_dir else None
+        self._lock = threading.RLock()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._stop_ev: threading.Event | None = None
+        self._reader_thread: threading.Thread | None = None
+
+        self._python_path: str = self._load_saved_python_path()
+        self._state: dict[str, Any] = {
+            "running": False,
+            "state": "stopped",
+            "mode": "none",
+            "stream_name": TOBII_SPARK_STREAM_NAME,
+            "channels": list(TOBII_SPARK_CHANNELS),
+            "model": "",
+            "serial": "",
+            "frequency_hz": 60.0,
+            "samples_sent": 0,
+            "effective_hz": 0.0,
+            "lsl_backend": "",
+            "error": "",
+            "hint": "",
+        }
+        TobiiSparkBridgeManager._active_instances.add(self)
+        if not TobiiSparkBridgeManager._atexit_registered:
+            atexit.register(TobiiSparkBridgeManager._cleanup_all_at_exit)
+            TobiiSparkBridgeManager._atexit_registered = True
+
+    def _load_saved_python_path(self) -> str:
+        if self.config_path and self.config_path.is_file():
+            try:
+                data = json.loads(self.config_path.read_text(encoding="utf-8"))
+                return str(data.get("python_path") or "").strip()
+            except Exception:
+                return ""
+        return ""
+
+    def _save_python_path(self, py_path: str) -> None:
+        self._python_path = str(py_path or "").strip()
+        if self.config_path:
+            try:
+                self.config_path.parent.mkdir(parents=True, exist_ok=True)
+                self.config_path.write_text(
+                    json.dumps({"python_path": self._python_path}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+
+    def _is_alive_unlocked(self) -> bool:
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        return False
+
+    def get_status(self) -> dict[str, Any]:
+        in_proc_sdk = importlib.util.find_spec("tobii_research") is not None
+        detected_py = discover_tobii_python_candidates(self.project_root)
+        with self._lock:
+            alive = self._is_alive_unlocked()
+            if not alive and self._state.get("running"):
+                self._state["running"] = False
+                if self._state.get("state") == "streaming":
+                    self._state["state"] = "stopped"
+            out = dict(self._state)
+            out["running"] = alive
+            out["python_path"] = self._python_path
+            out["current_python_version"] = sys.version.split()[0]
+            out["in_process_sdk"] = in_proc_sdk
+            out["detected_python_candidates"] = detected_py
+            out["sdk_available"] = in_proc_sdk or bool(self._python_path and Path(self._python_path).is_file()) or bool(detected_py)
+            return out
+
+    def start(
+        self,
+        python_path: str | None = None,
+        frequency_hz: float = 60.0,
+        address: str = "",
+        simulate: bool = False,
+    ) -> dict[str, Any]:
+        if python_path is not None:
+            self._save_python_path(python_path)
+
+        with self._lock:
+            if self._is_alive_unlocked():
+                return self.get_status()
+
+            freq = float(frequency_hz or 60.0)
+            if freq not in (33.0, 60.0, 120.0, 250.0, 300.0, 600.0):
+                freq = 60.0
+
+            self._state.update({
+                "running": False,
+                "state": "starting",
+                "mode": "none",
+                "model": "",
+                "serial": "",
+                "frequency_hz": freq,
+                "samples_sent": 0,
+                "effective_hz": 0.0,
+                "error": "",
+                "hint": "",
+            })
+
+            in_proc_sdk = importlib.util.find_spec("tobii_research") is not None
+            lsl_dll = self.project_root / "libs" / "lsl.dll"
+
+            # Modo 1: In-process (si el intérprete principal tiene tobii_research o es prueba sintética controlada)
+            if simulate or in_proc_sdk:
+                stop_ev = threading.Event()
+                self._stop_ev = stop_ev
+
+                def _on_status(payload: dict[str, Any]) -> None:
+                    with self._lock:
+                        self._state.update(payload)
+                        st_name = payload.get("state")
+                        self._state["running"] = (st_name == "streaming")
+
+                def _runner() -> None:
+                    try:
+                        run_bridge_loop(
+                            stop_event=stop_ev,
+                            frequency_hz=freq,
+                            address=address,
+                            lsl_dll_path=lsl_dll,
+                            native_lsl=self.lsl_engine,
+                            simulate=simulate,
+                            on_status=_on_status,
+                        )
+                    except Exception as exc:
+                        with self._lock:
+                            self._state["running"] = False
+                            self._state["state"] = "error"
+                            self._state["error"] = f"Error interno puente Tobii LSL: {exc}"
+
+                self._state["mode"] = "in_process_sim" if simulate else "in_process"
+                t = threading.Thread(target=_runner, daemon=True, name="tobii-lsl-bridge")
+                self._thread = t
+                t.start()
+            else:
+                # Modo 2: Subproceso aislado Python 3.10 configurado o autodetectado
+                chosen_py = self._python_path if (self._python_path and Path(self._python_path).is_file()) else ""
+                if not chosen_py:
+                    for cand in discover_tobii_python_candidates(self.project_root):
+                        if _probe_python_has_tobii(cand):
+                            chosen_py = cand
+                            break
+
+                if not chosen_py:
+                    self._state.update({
+                        "running": False,
+                        "state": "error",
+                        "mode": "unavailable",
+                        "error": (
+                            f"El SDK oficial 'tobii-research' no está disponible en Python {sys.version.split()[0]} "
+                            "y no se encontró un entorno externo Python 3.10 configurado."
+                        ),
+                        "hint": (
+                            "Crea un entorno aislado Python 3.10 con 'pip install tobii-research' y coloca la ruta "
+                            "de su python.exe (ej. C:\\tobii_env\\Scripts\\python.exe) en el campo 'Intérprete Python 3.10' "
+                            "de 01 Dispositivos, o transmite desde Tobii Pro Lab / TittaLSL."
+                        ),
+                    })
+                    return self.get_status()
+
+                bridge_script = Path(__file__).resolve().parent / "tobii_lsl_bridge.py"
+                cmd = [
+                    chosen_py, "-u", str(bridge_script),
+                    "--freq", str(freq),
+                    "--lsl-dll", str(lsl_dll),
+                ]
+                if address:
+                    cmd += ["--address", address]
+
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                try:
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        creationflags=flags,
+                    )
+                except Exception as exc:
+                    self._state.update({
+                        "running": False,
+                        "state": "error",
+                        "error": f"No se pudo lanzar el subproceso Tobii ({chosen_py}): {exc}",
+                    })
+                    return self.get_status()
+
+                self._proc = proc
+                self._state["mode"] = f"subprocess ({Path(chosen_py).name})"
+
+                def _read_stdout(p_obj: subprocess.Popen) -> None:
+                    try:
+                        assert p_obj.stdout is not None
+                        for raw_line in p_obj.stdout:
+                            line = raw_line.strip()
+                            if line.startswith("BRIDGE_STATUS "):
+                                try:
+                                    payload = json.loads(line[len("BRIDGE_STATUS "):])
+                                    with self._lock:
+                                        self._state.update(payload)
+                                        self._state["running"] = (payload.get("state") == "streaming")
+                                except Exception:
+                                    pass
+                    finally:
+                        err_txt = ""
+                        try:
+                            if p_obj.stderr:
+                                err_txt = p_obj.stderr.read().strip()
+                        except Exception:
+                            pass
+                        with self._lock:
+                            self._state["running"] = False
+                            if self._state.get("state") not in ("error", "stopped"):
+                                self._state["state"] = "error" if (p_obj.returncode not in (0, None)) else "stopped"
+                            if err_txt and not self._state.get("error"):
+                                self._state["error"] = err_txt.splitlines()[-1][:280]
+
+                rt = threading.Thread(target=_read_stdout, args=(proc,), daemon=True, name="tobii-bridge-reader")
+                self._reader_thread = rt
+                rt.start()
+
+        # Esperar brevemente hasta que el puente reporte 'streaming' o 'error' (máx 2.0 s)
+        deadline = time.perf_counter() + 2.0
+        while time.perf_counter() < deadline:
+            st = self.get_status()
+            if st["state"] in ("streaming", "error"):
+                return st
+            time.sleep(0.06)
+        return self.get_status()
+
+    def stop(self) -> dict[str, Any]:
+        with self._lock:
+            if self._stop_ev is not None:
+                self._stop_ev.set()
+            proc = self._proc
+            self._proc = None
+            th = self._thread
+            self._thread = None
+
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.8)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+        if proc is not None:
+            for pipe in (proc.stdout, proc.stderr, proc.stdin):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except Exception:
+                        pass
+        if th is not None and th.is_alive():
+            th.join(timeout=2.0)
+
+        with self._lock:
+            self._state["running"] = False
+            self._state["state"] = "stopped"
+        return self.get_status()

@@ -1,6 +1,12 @@
 /* ==========================================================================
-   experiments.js — Diseñador de Experimentos + Reproductor a Pantalla Completa
-   Sincronizado con streams LSL reales (liblsl 1.18) cuando hay equipos activos
+   experiments.js — Diseñador de Experimentos + Reproductor Audiovisual MP4
+   Sincronizado con streams LSL reales (liblsl 1.18):
+   - Orden secuencial, aleatorio o contrabalanceado (Cuadrado Latino Williams)
+   - Lavado neutro automático (washout 5–10 s con cruz de fijación)
+   - Precarga de buffer MP4 + audio sincronizado a pantalla completa
+   - STIM_START|<video_id> en el primer frame renderizado (requestVideoFrameCallback)
+   - SUB_EVENT|<video_id>|<marker> sincronizado con video.currentTime
+   - STIM_END|<video_id> al finalizar o avanzar
    ========================================================================== */
 (() => {
   const { $, api, escapeHtml } = window.Studio;
@@ -16,12 +22,46 @@
   let playerTickInt = null;
   let playerAutoLslStarted = false;
   let playerRunLog = null;
+  let playerActiveVideo = null;
+  let playerVfcHandle = null;
+  let playerRafHandle = null;
+  let playerPreloadCache = new Map();
+  let currentStepEnded = false;
 
   function setExpStatus(msg, isErr = false) {
     const el = $('expStatusBar');
     if (!el) return;
     el.textContent = msg;
     el.classList.toggle('err', isErr);
+  }
+
+  function parseTimestampSec(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return Math.max(0, raw);
+    const s = String(raw || '').trim().toLowerCase().replace(/s$/, '').trim();
+    if (!s) return NaN;
+    if (s.includes(':')) {
+      const parts = s.split(':').map(Number);
+      if (parts.some(v => !Number.isFinite(v))) return NaN;
+      if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1]);
+      if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2]);
+      return NaN;
+    }
+    const v = Number(s.replace(',', '.'));
+    return Number.isFinite(v) ? Math.max(0, v) : NaN;
+  }
+
+  function formatTimestampSec(sec) {
+    const t = Math.max(0, Number(sec) || 0);
+    const mins = Math.floor(t / 60);
+    const rem = t - mins * 60;
+    const whole = Math.floor(rem);
+    const ms = Math.round((rem - whole) * 1000);
+    return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+  }
+
+  function sanitizeId(raw, fallback = 'VID') {
+    const clean = String(raw || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    return clean.slice(0, 48) || fallback;
   }
 
   async function cargarBiblioteca() {
@@ -93,7 +133,10 @@
       selectedBlkIdx = currentExp.bloques?.length ? 0 : -1;
       $('expNameInput').value = currentExp.nombre || '';
       $('expAutoLsl').checked = currentExp.grabar_lsl_auto !== false;
-      $('expRandomize').checked = !!currentExp.aleatorizar_estimulos;
+      const orden = currentExp.orden_estimulos || (currentExp.aleatorizar_estimulos ? 'aleatorio' : 'secuencial');
+      $('expOrderSel').value = orden;
+      $('expWashoutChk').checked = !!currentExp.washout_enabled;
+      $('expWashoutDur').value = Number(currentExp.washout_duracion_s || 7);
       renderTimelineExp();
       renderPropiedades();
       $('expLibraryList').querySelectorAll('.exp-block-card').forEach(el => {
@@ -115,7 +158,13 @@
     blks.forEach((b, i) => {
       const card = document.createElement('div');
       card.className = 'exp-block-card' + (i === selectedBlkIdx ? ' active' : '');
-      const durTxt = Number(b.duracion_s) > 0 ? `${b.duracion_s} s` : 'Manual';
+      const durTxt = b.tipo === 'video'
+        ? (Number(b.duracion_s) > 0 ? `${b.duracion_s} s (máx)` : 'Hasta fin del video')
+        : (Number(b.duracion_s) > 0 ? `${b.duracion_s} s` : 'Manual');
+      const subCnt = Array.isArray(b.sub_eventos) ? b.sub_eventos.length : 0;
+      const extraTxt = b.tipo === 'video'
+        ? ` · ID: ${escapeHtml(b.video_id || b.marker || '—')}${subCnt ? ` · ${subCnt} sub-eventos` : ''}`
+        : ` · Marker: ${escapeHtml(b.marker || '—')}`;
       card.innerHTML = `
         <div class="row" style="min-width:0;flex:1">
           <span class="exp-idx">${i + 1}</span>
@@ -124,7 +173,7 @@
               <strong style="font-size:13px">${escapeHtml(b.nombre)}</strong>
               <span class="badge primary">${escapeHtml(b.tipo)}</span>
             </div>
-            <div class="muted mono" style="font-size:11px">Duración: ${durTxt} · Marker: ${escapeHtml(b.marker || '—')}</div>
+            <div class="muted mono" style="font-size:11px">Duración: ${durTxt}${extraTxt}</div>
           </div>
         </div>
       `;
@@ -158,6 +207,34 @@
     renderTimelineExp();
   }
 
+  function renderSubEventosLista(b) {
+    const list = $('epSubEventsList');
+    list.replaceChildren();
+    const subs = Array.isArray(b.sub_eventos) ? b.sub_eventos : [];
+    if (!subs.length) {
+      list.innerHTML = '<div class="muted" style="font-size:11px;padding:4px 0">Sin sub-eventos (ej. 00:12.400 → BRAND_ONSET).</div>';
+      return;
+    }
+    subs.sort((a, c) => (a.t_s || 0) - (c.t_s || 0));
+    subs.forEach((ev, idx) => {
+      const row = document.createElement('div');
+      row.className = 'aoi-item';
+      row.innerHTML = `
+        <span class="mono" style="font-size:11px;color:var(--primary)">${escapeHtml(ev.t_label || formatTimestampSec(ev.t_s))}</span>
+        <span class="mono" style="font-size:11px;flex:1;overflow:hidden;text-overflow:ellipsis">${escapeHtml(ev.marker)}</span>
+      `;
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn-sm btn-ghost'; del.textContent = '×';
+      del.onclick = () => {
+        b.sub_eventos.splice(idx, 1);
+        renderSubEventosLista(b);
+        renderTimelineExp();
+      };
+      row.append(del);
+      list.append(row);
+    });
+  }
+
   function renderPropiedades() {
     const b = currentExp?.bloques?.[selectedBlkIdx];
     $('expPropEmpty').hidden = !!b;
@@ -176,6 +253,16 @@
     $('epMediaRow').hidden = !isMedia;
     if (isMedia) $('epMediaName').textContent = b.media_name || 'Sin archivo';
 
+    const isVideo = (b.tipo === 'video');
+    $('epVideoRow').hidden = !isVideo;
+    if (isVideo) {
+      b.video_id = b.video_id || sanitizeId(b.marker || b.nombre, 'VID_' + (selectedBlkIdx + 1));
+      if (!Array.isArray(b.sub_eventos)) b.sub_eventos = [];
+      $('epVideoId').value = b.video_id;
+      $('epSubJsonBox').hidden = true;
+      renderSubEventosLista(b);
+    }
+
     const isSurvey = (b.tipo === 'cuestionario');
     $('epSurveyRow').hidden = !isSurvey;
     if (isSurvey) {
@@ -193,6 +280,9 @@
     b.avanzar_tecla = $('epAvanzarTecla').checked;
     b.titulo = $('epTitulo').value;
     b.texto = $('epTexto').value;
+    if (b.tipo === 'video') {
+      b.video_id = sanitizeId($('epVideoId').value || b.marker || b.nombre, 'VID_' + (selectedBlkIdx + 1));
+    }
     if (b.tipo === 'cuestionario') {
       const lines = $('epSurveyLines').value.split('\n').map(l => l.trim()).filter(Boolean);
       b.preguntas = lines.map((txt, i) => ({ id: 'q' + (i + 1), texto: txt, min: 1, max: 9 }));
@@ -200,10 +290,79 @@
     renderTimelineExp();
   }
 
-  ['epNombre', 'epDuracion', 'epMarker', 'epAvanzarTecla', 'epTitulo', 'epTexto', 'epSurveyLines'].forEach(id => {
+  ['epNombre', 'epDuracion', 'epMarker', 'epAvanzarTecla', 'epTitulo', 'epTexto', 'epSurveyLines', 'epVideoId'].forEach(id => {
     $(id).oninput = syncPropiedadesABloque;
     $(id).onchange = syncPropiedadesABloque;
   });
+
+  $('epSubAddBtn').onclick = () => {
+    const b = currentExp?.bloques?.[selectedBlkIdx];
+    if (!b || b.tipo !== 'video') return;
+    const tSec = parseTimestampSec($('epSubTimeIn').value);
+    const marker = $('epSubMarkerIn').value.trim().replace(/\s+/g, '_').toUpperCase();
+    if (!Number.isFinite(tSec) || !marker) {
+      return setExpStatus('Ingresa un tiempo válido (ej. 00:12.400) y un nombre de marcador (ej. BRAND_ONSET).', true);
+    }
+    if (!Array.isArray(b.sub_eventos)) b.sub_eventos = [];
+    b.sub_eventos.push({ t_s: Math.round(tSec * 10000) / 10000, t_label: formatTimestampSec(tSec), marker });
+    $('epSubTimeIn').value = '';
+    $('epSubMarkerIn').value = '';
+    renderSubEventosLista(b);
+    renderTimelineExp();
+    setExpStatus(`Sub-evento ${formatTimestampSec(tSec)} → ${marker} añadido.`);
+  };
+
+  $('epSubJsonToggle').onclick = () => {
+    const b = currentExp?.bloques?.[selectedBlkIdx];
+    const box = $('epSubJsonBox');
+    box.hidden = !box.hidden;
+    if (!box.hidden && b) {
+      $('epSubJsonIn').value = JSON.stringify(
+        (b.sub_eventos || []).map(e => ({ t: e.t_label || formatTimestampSec(e.t_s), marker: e.marker })),
+        null, 2
+      );
+    }
+  };
+
+  $('epSubJsonApplyBtn').onclick = () => {
+    const b = currentExp?.bloques?.[selectedBlkIdx];
+    if (!b || b.tipo !== 'video') return;
+    const raw = $('epSubJsonIn').value.trim();
+    const parsed = [];
+    try {
+      if (!raw) {
+        b.sub_eventos = [];
+      } else if (raw.startsWith('[') || raw.startsWith('{')) {
+        const arr = JSON.parse(raw);
+        (Array.isArray(arr) ? arr : [arr]).forEach(ev => {
+          const tSec = parseTimestampSec(ev.t_s ?? ev.t ?? ev.time ?? ev.timestamp);
+          const mk = String(ev.marker || ev.label || ev.evento || '').trim().replace(/\s+/g, '_').toUpperCase();
+          if (Number.isFinite(tSec) && mk) {
+            parsed.push({ t_s: Math.round(tSec * 10000) / 10000, t_label: formatTimestampSec(tSec), marker: mk });
+          }
+        });
+        b.sub_eventos = parsed;
+      } else {
+        raw.split('\n').forEach(line => {
+          const m = line.trim().split(/\s*(?:->|→|=>|,|;|\t|\|)\s*/);
+          if (m.length >= 2) {
+            const tSec = parseTimestampSec(m[0]);
+            const mk = m[1].trim().replace(/\s+/g, '_').toUpperCase();
+            if (Number.isFinite(tSec) && mk) {
+              parsed.push({ t_s: Math.round(tSec * 10000) / 10000, t_label: formatTimestampSec(tSec), marker: mk });
+            }
+          }
+        });
+        b.sub_eventos = parsed;
+      }
+      $('epSubJsonBox').hidden = true;
+      renderSubEventosLista(b);
+      renderTimelineExp();
+      setExpStatus(`${b.sub_eventos.length} sub-eventos cargados en '${b.nombre}'.`);
+    } catch (err) {
+      setExpStatus('JSON/formato de sub-eventos inválido: ' + err.message, true);
+    }
+  };
 
   $('epUploadMediaBtn').onclick = () => $('epMediaInput').click();
   $('epMediaInput').onchange = async e => {
@@ -222,6 +381,11 @@
       b.media_url = res.url;
       b.media_name = f.name;
       $('epMediaName').textContent = f.name;
+      if (b.tipo === 'video' && (!b.video_id || b.video_id.startsWith('VID_'))) {
+        b.video_id = sanitizeId(f.name.replace(/\.[^.]+$/, ''), 'VID_' + (selectedBlkIdx + 1));
+        $('epVideoId').value = b.video_id;
+      }
+      renderTimelineExp();
       setExpStatus(`Estímulo '${f.name}' adjuntado al bloque.`);
     } catch (err) { setExpStatus(err.message, true); }
     e.target.value = '';
@@ -241,9 +405,9 @@
       const n = currentExp.bloques.length + 1;
       const defaults = {
         instrucciones: { nombre: 'Instrucciones', duracion_s: 0, avanzar_tecla: true, titulo: 'Instrucciones', texto: 'Lee con atención y pulsa Espacio para continuar.', marker: `INSTR_${n}` },
-        baseline: { nombre: 'Línea Base', duracion_s: 5, avanzar_tecla: false, titulo: 'Línea Base', texto: 'Mantén la mirada en la cruz central y relájate.', marker: `BASELINE_${n}` },
+        baseline: { nombre: 'Línea Base', duracion_s: 7, avanzar_tecla: false, titulo: 'Línea Base', texto: 'Mantén la mirada en la cruz central y relájate.', marker: `BASELINE_${n}` },
         imagen: { nombre: `Imagen ${n}`, duracion_s: 6, avanzar_tecla: true, titulo: '', texto: '', marker: `IMG_${n}` },
-        video: { nombre: `Video ${n}`, duracion_s: 15, avanzar_tecla: true, titulo: '', texto: '', marker: `VID_${n}` },
+        video: { nombre: `Comercial ${n}`, duracion_s: 0, avanzar_tecla: false, titulo: '', texto: '', marker: `COM_${n}`, video_id: `COM_${n}`, sub_eventos: [] },
         estimulo_texto: { nombre: `Estímulo ${n}`, duracion_s: 6, avanzar_tecla: true, titulo: `Estímulo ${n}`, texto: 'Contenido visual o pregunta en pantalla.', marker: `STIM_${n}` },
         cuestionario: {
           nombre: `Encuesta SAM ${n}`, duracion_s: 0, avanzar_tecla: false, titulo: 'Evaluación subjetiva',
@@ -263,25 +427,33 @@
   $('expNewBtn').onclick = () => {
     currentExp = {
       id: 'estudio_' + Date.now(),
-      nombre: 'Nuevo Protocolo',
+      nombre: 'Nuevo Protocolo Audiovisual',
       descripcion: '',
+      orden_estimulos: 'contrabalanceado',
       aleatorizar_estimulos: false,
+      washout_enabled: true,
+      washout_duracion_s: 7,
       grabar_lsl_auto: true,
       bloques: [],
     };
     selectedBlkIdx = -1;
     $('expNameInput').value = currentExp.nombre;
     $('expAutoLsl').checked = true;
-    $('expRandomize').checked = false;
+    $('expOrderSel').value = 'contrabalanceado';
+    $('expWashoutChk').checked = true;
+    $('expWashoutDur').value = 7;
     renderTimelineExp(); renderPropiedades();
-    setExpStatus('Nuevo protocolo creado. Añade bloques y pulsa Guardar.');
+    setExpStatus('Nuevo protocolo creado. Añade comerciales .mp4 y pulsa Guardar.');
   };
 
   async function guardarExperimentoActual() {
     if (!currentExp) return;
     currentExp.nombre = $('expNameInput').value.trim() || 'Protocolo de Estudio';
     currentExp.grabar_lsl_auto = $('expAutoLsl').checked;
-    currentExp.aleatorizar_estimulos = $('expRandomize').checked;
+    currentExp.orden_estimulos = $('expOrderSel').value || 'secuencial';
+    currentExp.aleatorizar_estimulos = currentExp.orden_estimulos === 'aleatorio';
+    currentExp.washout_enabled = $('expWashoutChk').checked;
+    currentExp.washout_duracion_s = Math.max(1, Number($('expWashoutDur').value) || 7);
     const res = await (await api('api/experiments/save', 'POST', JSON.stringify(currentExp))).json();
     currentExp = res.experiment;
     setExpStatus(`Protocolo '${currentExp.nombre}' guardado.`);
@@ -289,10 +461,76 @@
   }
   $('expSaveBtn').onclick = () => guardarExperimentoActual().catch(e => setExpStatus(e.message, true));
 
-  // ==================== REPRODUCTOR DE ESTÍMULOS ====================
+  // ==================== PRECARGA Y REPRODUCTOR AUDIOVISUAL ====================
   async function inyectarMarkerSeguro(label) {
     if (!playerAutoLslStarted || !label) return;
     try { await api('api/lsl/marker', 'POST', JSON.stringify({ label })); } catch {}
+  }
+
+  function precargarVideoUrl(url) {
+    if (!url) return Promise.resolve(null);
+    if (playerPreloadCache.has(url)) return Promise.resolve(playerPreloadCache.get(url));
+    return new Promise(resolve => {
+      const vid = document.createElement('video');
+      vid.className = 'player-stim-vid';
+      vid.preload = 'auto';
+      vid.playsInline = true;
+      vid.muted = false;
+      vid.controls = false;
+      vid.src = url;
+      const done = () => {
+        vid.oncanplaythrough = null;
+        vid.onloadeddata = null;
+        vid.onerror = null;
+        playerPreloadCache.set(url, vid);
+        resolve(vid);
+      };
+      vid.oncanplaythrough = done;
+      vid.onloadeddata = () => setTimeout(done, 80);
+      vid.onerror = () => resolve(null);
+      vid.load();
+      setTimeout(done, 2500);
+    });
+  }
+
+  function limpiarVideoActivo() {
+    if (playerActiveVideo) {
+      if (playerVfcHandle != null && typeof playerActiveVideo.cancelVideoFrameCallback === 'function') {
+        try { playerActiveVideo.cancelVideoFrameCallback(playerVfcHandle); } catch {}
+      }
+      try { playerActiveVideo.pause(); } catch {}
+      playerActiveVideo.onended = null;
+      playerActiveVideo.ontimeupdate = null;
+      playerActiveVideo = null;
+    }
+    if (playerRafHandle != null) {
+      cancelAnimationFrame(playerRafHandle);
+      playerRafHandle = null;
+    }
+    playerVfcHandle = null;
+  }
+
+  function limpiarTimersPlayer() {
+    if (playerTimer) { clearTimeout(playerTimer); playerTimer = null; }
+    if (playerTickInt) { clearInterval(playerTickInt); playerTickInt = null; }
+    limpiarVideoActivo();
+  }
+
+  function emitirFinBloqueActual() {
+    if (currentStepEnded) return;
+    currentStepEnded = true;
+    const cur = playerQueue[playerIdx];
+    if (!cur) return;
+    const tPerf = Math.round(performance.now() * 100) / 100;
+    if (cur.tipo === 'video') {
+      const vidId = sanitizeId(cur.video_id || cur.marker || cur.nombre, `VID_${playerIdx + 1}`);
+      playerRunLog.events.push({ step: playerIdx + 1, block: cur.nombre, marker: `STIM_END|${vidId}`, t_perf_ms: tPerf, t_iso: new Date().toISOString() });
+      inyectarMarkerSeguro(`STIM_END|${vidId}`);
+    } else if (cur.tipo === 'washout') {
+      inyectarMarkerSeguro(`WASHOUT_END|${cur.marker || cur.id}`);
+    } else {
+      inyectarMarkerSeguro(`BLOCK_END:${cur.marker || cur.nombre}`);
+    }
   }
 
   async function iniciarExperimento() {
@@ -302,14 +540,18 @@
     await guardarExperimentoActual();
     const part = $('expRunPartInput').value.trim() || 'P001';
 
-    const blks = currentExp.bloques.map(b => ({ ...b }));
-    if (currentExp.aleatorizar_estimulos) {
-      const stimIdx = [];
-      blks.forEach((b, i) => { if (['imagen', 'video', 'estimulo_texto'].includes(b.tipo)) stimIdx.push(i); });
-      const shuffled = [...stimIdx].sort(() => Math.random() - 0.5);
-      const copy = [...blks];
-      stimIdx.forEach((origI, k) => { blks[origI] = copy[shuffled[k]]; });
-    }
+    // Planificar secuencia en backend (Cuadrado Latino Williams + Lavado neutro)
+    setExpStatus('Preparando secuencia y precargando estímulos...');
+    const planRes = await (await api('api/experiments/plan', 'POST', JSON.stringify({
+      experiment: currentExp,
+      participant: part,
+    }))).json();
+    const blks = planRes.queue || currentExp.bloques.map(b => ({ ...b }));
+
+    // Precargar el primer video disponible para minimizar latencia de arranque
+    playerPreloadCache.clear();
+    const firstVid = blks.find(b => b.tipo === 'video' && b.media_url);
+    if (firstVid) await precargarVideoUrl(firstVid.media_url);
 
     playerAutoLslStarted = false;
     if (currentExp.grabar_lsl_auto) {
@@ -338,6 +580,8 @@
       experiment_id: currentExp.id,
       experiment_name: currentExp.nombre,
       participant: part,
+      order_mode: currentExp.orden_estimulos || 'secuencial',
+      washout_enabled: !!currentExp.washout_enabled,
       started_at: new Date().toISOString(),
       events: [],
       surveys: [],
@@ -347,13 +591,9 @@
     $('plExpTitle').textContent = `${currentExp.nombre} · ${part}`;
     $('plRecBadge').hidden = !playerAutoLslStarted;
     $('expPlayerOverlay').hidden = false;
+    try { await document.documentElement.requestFullscreen?.(); } catch {}
     await inyectarMarkerSeguro('EXP_START:' + currentExp.id);
     mostrarPasoPlayer(0);
-  }
-
-  function limpiarTimersPlayer() {
-    if (playerTimer) { clearTimeout(playerTimer); playerTimer = null; }
-    if (playerTickInt) { clearInterval(playerTickInt); playerTickInt = null; }
   }
 
   async function mostrarPasoPlayer(idx) {
@@ -363,6 +603,7 @@
       return finalizarExperimento(false);
     }
     playerIdx = idx;
+    currentStepEnded = false;
     const b = playerQueue[idx];
     $('plStepBadge').textContent = `${idx + 1} / ${playerQueue.length} · ${b.nombre}`;
     $('plCountdown').textContent = '';
@@ -370,28 +611,138 @@
     const stage = $('plStage');
     stage.replaceChildren();
 
-    if (b.tipo === 'baseline') {
+    // Precargar el siguiente video de la cola en segundo plano
+    const nextVid = playerQueue.slice(idx + 1).find(x => x.tipo === 'video' && x.media_url);
+    if (nextVid) precargarVideoUrl(nextVid.media_url);
+
+    if (b.tipo === 'baseline' || b.tipo === 'washout') {
       stage.innerHTML = `
         <div class="player-cross">+</div>
         <p class="muted" style="margin-top:24px;font-size:15px">${escapeHtml(b.texto || 'Mantén la mirada en la cruz central.')}</p>
       `;
+      requestAnimationFrame(() => {
+        const tag = b.tipo === 'washout' ? `WASHOUT_START|${mk}` : `BLOCK_START:${mk}`;
+        playerRunLog.events.push({ step: idx + 1, block: b.nombre, marker: tag, t_perf_ms: Math.round(performance.now() * 100) / 100, t_iso: new Date().toISOString() });
+        inyectarMarkerSeguro(tag);
+      });
     } else if (b.tipo === 'imagen') {
       if (b.media_url) {
         stage.innerHTML = `<img class="player-stim-img" src="${b.media_url}" alt="${escapeHtml(b.nombre)}">`;
       } else {
         stage.innerHTML = `<div class="sam-box"><h2>${escapeHtml(b.titulo || b.nombre)}</h2><p class="muted">Sin imagen cargada en este bloque.</p></div>`;
       }
+      requestAnimationFrame(() => {
+        playerRunLog.events.push({ step: idx + 1, block: b.nombre, marker: `BLOCK_START:${mk}`, t_perf_ms: Math.round(performance.now() * 100) / 100, t_iso: new Date().toISOString() });
+        inyectarMarkerSeguro(`BLOCK_START:${mk}`);
+      });
     } else if (b.tipo === 'video') {
+      const vidId = sanitizeId(b.video_id || b.marker || b.nombre, `VID_${idx + 1}`);
       if (b.media_url) {
-        const vid = document.createElement('video');
-        vid.className = 'player-stim-vid';
-        vid.src = b.media_url;
-        vid.autoplay = true;
+        let vid = playerPreloadCache.get(b.media_url);
+        if (vid) {
+          playerPreloadCache.delete(b.media_url);
+          try { vid.currentTime = 0; } catch {}
+        } else {
+          vid = document.createElement('video');
+          vid.className = 'player-stim-vid';
+          vid.src = b.media_url;
+          vid.preload = 'auto';
+          vid.playsInline = true;
+        }
+        vid.muted = false;
         vid.controls = false;
-        vid.onended = () => avanzarPasoPlayer();
+        vid.style.width = '100%';
+        vid.style.height = '100%';
+        vid.style.maxWidth = '100vw';
+        vid.style.maxHeight = 'calc(100vh - 52px)';
+        vid.style.objectFit = 'contain';
+        vid.style.background = '#000';
         stage.append(vid);
+        playerActiveVideo = vid;
+
+        const subEvs = (Array.isArray(b.sub_eventos) ? b.sub_eventos : [])
+          .map(e => ({ t_s: Number(e.t_s || 0), marker: String(e.marker || '').trim(), fired: false }))
+          .filter(e => e.marker)
+          .sort((a, c) => a.t_s - c.t_s);
+
+        let stimStarted = false;
+        const fireStimStart = (mediaTime = 0) => {
+          if (stimStarted || !playerActive) return;
+          stimStarted = true;
+          const tPerf = Math.round(performance.now() * 100) / 100;
+          playerRunLog.events.push({
+            step: idx + 1, block: b.nombre, video_id: vidId,
+            marker: `STIM_START|${vidId}`, media_time_s: Math.round(mediaTime * 10000) / 10000,
+            t_perf_ms: tPerf, t_iso: new Date().toISOString(),
+          });
+          inyectarMarkerSeguro(`STIM_START|${vidId}`);
+        };
+
+        const checkSubEvents = (curT) => {
+          for (const ev of subEvs) {
+            if (!ev.fired && curT >= ev.t_s) {
+              ev.fired = true;
+              const driftMs = Math.round((curT - ev.t_s) * 10000) / 10;
+              const fullMk = `SUB_EVENT|${vidId}|${ev.marker}`;
+              playerRunLog.events.push({
+                step: idx + 1, block: b.nombre, video_id: vidId,
+                marker: fullMk, target_s: ev.t_s, actual_video_s: Math.round(curT * 10000) / 10000,
+                drift_ms: driftMs, t_perf_ms: Math.round(performance.now() * 100) / 100,
+                t_iso: new Date().toISOString(),
+              });
+              inyectarMarkerSeguro(fullMk);
+            }
+          }
+          if (Number.isFinite(vid.duration) && vid.duration > 0) {
+            $('plCountdown').textContent = `${Math.max(0, Math.ceil(vid.duration - curT))} s`;
+          }
+        };
+
+        if (typeof vid.requestVideoFrameCallback === 'function') {
+          const onVideoFrame = (_now, meta) => {
+            if (!playerActive || playerActiveVideo !== vid) return;
+            const mt = Number.isFinite(meta?.mediaTime) ? meta.mediaTime : vid.currentTime;
+            if (!stimStarted) fireStimStart(mt);
+            checkSubEvents(mt);
+            if (!vid.ended && !vid.paused) {
+              playerVfcHandle = vid.requestVideoFrameCallback(onVideoFrame);
+            }
+          };
+          playerVfcHandle = vid.requestVideoFrameCallback(onVideoFrame);
+        } else {
+          vid.addEventListener('playing', () => {
+            requestAnimationFrame(() => fireStimStart(vid.currentTime));
+            const loop = () => {
+              if (!playerActive || playerActiveVideo !== vid || vid.ended) return;
+              checkSubEvents(vid.currentTime);
+              playerRafHandle = requestAnimationFrame(loop);
+            };
+            playerRafHandle = requestAnimationFrame(loop);
+          }, { once: true });
+        }
+
+        vid.onended = () => {
+          if (!playerActive || playerActiveVideo !== vid) return;
+          checkSubEvents(vid.duration || vid.currentTime);
+          avanzarPasoPlayer();
+        };
+
+        try {
+          await vid.play();
+        } catch {
+          // Si el navegador bloquea autoplay con audio, mostrar botón de desbloqueo inmediato
+          const btn = document.createElement('button');
+          btn.type = 'button'; btn.className = 'btn-primary';
+          btn.style.position = 'absolute'; btn.style.padding = '12px 24px';
+          btn.textContent = 'Iniciar reproducción con audio';
+          btn.onclick = () => { btn.remove(); vid.play().catch(() => {}); };
+          stage.append(btn);
+        }
       } else {
-        stage.innerHTML = `<div class="sam-box"><h2>${escapeHtml(b.nombre)}</h2><p class="muted">Sin video cargado.</p></div>`;
+        stage.innerHTML = `<div class="sam-box"><h2>${escapeHtml(b.nombre)}</h2><p class="muted">Sin video .mp4 cargado en este bloque.</p></div>`;
+        requestAnimationFrame(() => {
+          inyectarMarkerSeguro(`STIM_START|${vidId}`);
+        });
       }
     } else if (b.tipo === 'cuestionario') {
       const box = document.createElement('div');
@@ -427,6 +778,7 @@
       };
       box.append(cont);
       stage.append(box);
+      requestAnimationFrame(() => inyectarMarkerSeguro(`BLOCK_START:${mk}`));
     } else {
       const box = document.createElement('div');
       box.style.maxWidth = '700px';
@@ -443,14 +795,11 @@
         box.append(btn);
       }
       stage.append(box);
+      requestAnimationFrame(() => {
+        playerRunLog.events.push({ step: idx + 1, block: b.nombre, marker: `BLOCK_START:${mk}`, t_perf_ms: Math.round(performance.now() * 100) / 100, t_iso: new Date().toISOString() });
+        inyectarMarkerSeguro(`BLOCK_START:${mk}`);
+      });
     }
-
-    // Sincronizar marcador LSL al siguiente frame de pantalla (VSync) tras pintar el estímulo en DOM
-    requestAnimationFrame(() => {
-      const tPerf = Math.round(performance.now() * 100) / 100;
-      playerRunLog.events.push({ step: idx + 1, block: b.nombre, marker: mk, t_perf_ms: tPerf, t_iso: new Date().toISOString() });
-      inyectarMarkerSeguro(`BLOCK_START:${mk}`);
-    });
 
     const dur = Number(b.duracion_s) || 0;
     if (dur > 0 && b.tipo !== 'cuestionario') {
@@ -466,15 +815,19 @@
 
   async function avanzarPasoPlayer() {
     if (!playerActive) return;
-    const cur = playerQueue[playerIdx];
-    if (cur) await inyectarMarkerSeguro(`BLOCK_END:${cur.marker || cur.nombre}`);
+    emitirFinBloqueActual();
     mostrarPasoPlayer(playerIdx + 1);
   }
 
   async function finalizarExperimento(aborted = false) {
-    limpiarTimersPlayer();
     if (!playerActive) return;
+    emitirFinBloqueActual();
+    limpiarTimersPlayer();
     playerActive = false;
+    playerPreloadCache.clear();
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch {}
+    }
 
     let recordedFile = null;
     if (playerAutoLslStarted) {
@@ -527,7 +880,7 @@
     if (e.key === 'Escape') { e.preventDefault(); finalizarExperimento(true); }
     else if (e.key === ' ') {
       const cur = playerQueue[playerIdx];
-      if (cur && cur.tipo !== 'cuestionario' && cur.avanzar_tecla !== false) {
+      if (cur && cur.tipo !== 'cuestionario' && cur.tipo !== 'washout' && cur.avanzar_tecla !== false) {
         e.preventDefault();
         avanzarPasoPlayer();
       }

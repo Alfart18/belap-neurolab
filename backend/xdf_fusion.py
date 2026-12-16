@@ -206,23 +206,59 @@ def extraer_datos_tobii_desde_xdf(xdf_data: dict):
     n, nch = arr.shape
     labels = [str(l).lower() for l in gaze_st["info"].get("channel_labels", [])]
 
-    def find_col(patterns, default_idx=None):
+    def find_col(patterns, default_idx=None, exclude=()):
         for i, l in enumerate(labels):
+            if exclude and any(ex in l for ex in exclude):
+                continue
             if any(p in l for p in patterns):
-                return arr[:, i]
+                return arr[:, i].astype(np.float64, copy=False)
         if default_idx is not None and default_idx < nch:
-            return arr[:, default_idx]
-        return np.full(n, np.nan)
+            return arr[:, default_idx].astype(np.float64, copy=False)
+        return np.full(n, np.nan, dtype=np.float64)
+
+    # Soporte nativo binocular para Tobii Pro Spark (9 canales: gaze_x_left/right, gaze_y_left/right, validity_left/right)
+    has_binoc = ("gaze_x_left" in labels) and ("gaze_x_right" in labels)
+    if has_binoc:
+        xl = find_col(["gaze_x_left"])
+        yl = find_col(["gaze_y_left"])
+        xr = find_col(["gaze_x_right"])
+        yr = find_col(["gaze_y_right"])
+        vl = find_col(["validity_left"])
+        vr = find_col(["validity_right"])
+        if np.isfinite(vl).any():
+            xl = np.where(vl >= 0.5, xl, np.nan)
+            yl = np.where(vl >= 0.5, yl, np.nan)
+        if np.isfinite(vr).any():
+            xr = np.where(vr >= 0.5, xr, np.nan)
+            yr = np.where(vr >= 0.5, yr, np.nan)
+        cnt_x = np.isfinite(xl).astype(np.float64) + np.isfinite(xr).astype(np.float64)
+        cnt_y = np.isfinite(yl).astype(np.float64) + np.isfinite(yr).astype(np.float64)
+        gx = np.where(cnt_x > 0, (np.nan_to_num(xl, nan=0.0) + np.nan_to_num(xr, nan=0.0)) / np.maximum(cnt_x, 1.0), np.nan)
+        gy = np.where(cnt_y > 0, (np.nan_to_num(yl, nan=0.0) + np.nan_to_num(yr, nan=0.0)) / np.maximum(cnt_y, 1.0), np.nan)
+        # Mantener convención estricta normalizada [0.0, 1.0] (igual que importación TSV/CSV)
+        gx = np.where((gx >= 0.0) & (gx <= 1.0), gx, np.nan)
+        gy = np.where((gy >= 0.0) & (gy <= 1.0), gy, np.nan)
+        pup_l = find_col(["pupil_left", "pupil_l", "pup_l"])
+        pup_r = find_col(["pupil_right", "pupil_r", "pup_r"])
+        z_mm = find_col(["gaze_z", "z_mm", "depth"])
+    else:
+        gx = find_col(["gaze_x", "gazex", "x"], 0, exclude=("validity", "pupil", "device"))
+        gy = find_col(["gaze_y", "gazey", "y"], 1, exclude=("validity", "pupil", "device"))
+        gx = np.where((gx >= 0.0) & (gx <= 1.0), gx, np.nan)
+        gy = np.where((gy >= 0.0) & (gy <= 1.0), gy, np.nan)
+        pup_l = find_col(["pupil_left", "pupil_l", "pup_l"], 2 if nch >= 3 else None, exclude=("gaze", "validity"))
+        pup_r = find_col(["pupil_right", "pupil_r", "pup_r"], 3 if nch >= 4 else None, exclude=("gaze", "validity"))
+        z_mm = find_col(["gaze_z", "z_mm", "depth"], 4 if (nch >= 5 and "pupil_left" not in labels) else None)
 
     g = pd.DataFrame({
         "t": ts,
-        "x": find_col(["gaze_x", "gazex", "x"], 0),
-        "y": find_col(["gaze_y", "gazey", "y"], 1),
+        "x": gx,
+        "y": gy,
         "X_mm": np.full(n, np.nan),
         "Y_mm": np.full(n, np.nan),
-        "Z_mm": find_col(["gaze_z", "z_mm", "depth"], 4 if nch >= 5 else None),
-        "Izq_mm": find_col(["pupil_l", "left", "pup_l"], 2 if nch >= 3 else None),
-        "Der_mm": find_col(["pupil_r", "right", "pup_r"], 3 if nch >= 4 else None),
+        "Z_mm": z_mm,
+        "Izq_mm": pup_l,
+        "Der_mm": pup_r,
     }).sort_values("t", kind="stable").reset_index(drop=True)
 
     m = pd.DataFrame(columns=["t", "gx", "gy", "gz", "ax", "ay", "az", "Giro_deg_s", "Acel_m_s2"])

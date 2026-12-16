@@ -7,7 +7,7 @@ import pandas as pd
 
 from .geometry import (
     normalizar_aoi,
-    puntos_en_aoi,
+    puntos_en_aoi_temporal,
     resolver_bbox_recorte,
     trasladar_aoi_a_vista,
 )
@@ -148,8 +148,9 @@ def analizar(
 
     px_arr = g["px"].to_numpy(dtype=float)
     py_arr = g["py"].to_numpy(dtype=float)
+    frames_arr = float(f_ini) + g["s"].to_numpy(dtype=float) * float(fps)
     for an in apartados_norm:
-        dentro = puntos_en_aoi(px_arr, py_arr, an)
+        dentro = puntos_en_aoi_temporal(px_arr, py_arr, frames_arr, an)
         g.loc[dentro & g["Área"].eq(FUERA), "Área"] = an["nombre"]
 
     # Parpadeos y pupilometría dual
@@ -360,7 +361,12 @@ def recortar_escena_aoi(b: dict, tablas: dict, ancho: int, alto: int) -> dict:
     else:
         f_vis = f.copy()
 
-    ap_vis = [trasladar_aoi_a_vista(a, cx1, cy1, vis_w, vis_h) for a in apartados]
+    f_ini_b = int(b.get("frame_inicio", 0) or 0)
+    fps_b = float(b.get("fps", 25.0) or 25.0)
+    ap_vis = [
+        trasladar_aoi_a_vista(a, cx1, cy1, vis_w, vis_h, block_f_ini=f_ini_b, block_fps=fps_b)
+        for a in apartados
+    ]
 
     # Matriz de calor base (para PNG/PDF) + matriz cruda ligera para suavizado interactivo en tiempo real en JS
     escala = max(1, int(round(max(vis_w, vis_h) / 300)))

@@ -325,6 +325,7 @@ def extraer_eeg_y_eventos_xdf(xdf_path: str | Path) -> dict:
         "stream_name": eeg_stream["info"]["name"],
         "montaje": montaje_detectado,
         "sfreq_raw": sfreq,
+        "t_start": t_start,
         "duration_s": round(dur, 3),
         "channels": clean_names,
         "dropped_channels": dropped,

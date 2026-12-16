@@ -421,11 +421,111 @@
   $('halSimQBadBtn').onclick = () => cambiarCalidadSim(3);
   $('halSimQSatBtn').onclick = () => cambiarCalidadSim(4);
 
+  // ---- Puente LSL Nativo · Tobii Pro Spark (60 / 33 Hz) ----
+  let tobiiBridgePoll = null;
+  function renderTobiiBridgeStatus(st) {
+    if (!st) return;
+    const badge = $('tobiiBridgeBadge');
+    const msg = $('tobiiBridgeMsg');
+    const startBtn = $('tobiiBridgeStartBtn');
+    const stopBtn = $('tobiiBridgeStopBtn');
+    const pyIn = $('tobiiBridgePyIn');
+    if (pyIn && !pyIn.value && st.python_path) pyIn.value = st.python_path;
+
+    const running = !!st.running;
+    if (startBtn) startBtn.hidden = running;
+    if (stopBtn) stopBtn.hidden = !running;
+
+    if (badge) {
+      if (running) {
+        badge.textContent = `LSL ACTIVO · ${st.effective_hz || st.frequency_hz} Hz`;
+        badge.className = 'badge ok';
+      } else if (st.state === 'error') {
+        badge.textContent = 'Revisar entorno / USB';
+        badge.className = 'badge warn';
+      } else {
+        badge.textContent = 'Detenido';
+        badge.className = 'badge';
+      }
+    }
+    if (msg) {
+      if (running) {
+        msg.style.color = 'var(--ok)';
+        msg.textContent = `${st.stream_name} · ${st.model || 'Tobii Pro Spark'} (${st.serial || 'USB'}) · ${st.samples_sent || 0} muestras (${st.effective_hz || 0} Hz)`;
+      } else if (st.error) {
+        msg.style.color = 'var(--warn)';
+        msg.textContent = st.error + (st.hint ? ' — ' + st.hint : '');
+      } else {
+        msg.style.color = 'var(--muted)';
+        const pyInfo = st.in_process_sdk
+          ? 'SDK tobii_research listo en Python principal.'
+          : (st.detected_python_candidates?.length
+            ? `Python 3.10 detectado: ${st.detected_python_candidates[0]}`
+            : `Python principal ${st.current_python_version || ''}: configura entorno Python 3.10 si usas SDK directo.`);
+        msg.textContent = `TobiiPro_Spark_Gaze (9 ch) · ${pyInfo}`;
+      }
+    }
+  }
+
+  async function refreshTobiiBridgeStatus() {
+    try {
+      const st = await (await api('api/tobii/bridge/status')).json();
+      renderTobiiBridgeStatus(st);
+    } catch {}
+  }
+
+  if ($('tobiiBridgeCfgToggle')) {
+    $('tobiiBridgeCfgToggle').onclick = () => {
+      const box = $('tobiiBridgeCfgBox');
+      if (box) box.hidden = !box.hidden;
+    };
+  }
+  if ($('tobiiBridgeStartBtn')) {
+    $('tobiiBridgeStartBtn').onclick = async () => {
+      $('tobiiBridgeStartBtn').disabled = true;
+      try {
+        const st = await (await api('api/tobii/bridge/start', 'POST', JSON.stringify({
+          frequency_hz: Number($('tobiiBridgeFreqSel')?.value || 60),
+          python_path: $('tobiiBridgePyIn')?.value?.trim() || '',
+        }))).json();
+        renderTobiiBridgeStatus(st);
+        if (st.running) {
+          setTimeout(() => window.Studio.refrescarStreamsLsl?.(), 450);
+          setDevMsg(`Puente LSL Tobii Pro Spark activo (${st.stream_name} · ${st.frequency_hz} Hz).`);
+        } else if (st.error) {
+          setDevMsg(st.error, true);
+        }
+      } catch (err) {
+        setDevMsg('Error iniciando puente Tobii LSL: ' + err.message, true);
+      } finally {
+        $('tobiiBridgeStartBtn').disabled = false;
+      }
+    };
+  }
+  if ($('tobiiBridgeStopBtn')) {
+    $('tobiiBridgeStopBtn').onclick = async () => {
+      try {
+        const st = await (await api('api/tobii/bridge/stop', 'POST', '{}')).json();
+        renderTobiiBridgeStatus(st);
+        setTimeout(() => window.Studio.refrescarStreamsLsl?.(), 350);
+        setDevMsg('Puente LSL Tobii Pro Spark detenido.');
+      } catch (err) {
+        setDevMsg(err.message, true);
+      }
+    };
+  }
+
   $('goCheckingBtn').onclick = () => switchView('checking');
 
   window.Studio.cargarCatalogoHal = cargarCatalogoHal;
   window.Studio.onEnterDevices = async () => {
     await cargarCatalogoHal();
+    await refreshTobiiBridgeStatus();
+    if (!tobiiBridgePoll) {
+      tobiiBridgePoll = setInterval(() => {
+        if (window.Studio.state.currentView === 'devices') refreshTobiiBridgeStatus();
+      }, 3000);
+    }
     if (!hwScannedOnce) escanearHardwareLocal();
   };
 })();

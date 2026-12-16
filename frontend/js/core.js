@@ -416,6 +416,7 @@ if ($('loadProjectInput')) $('loadProjectInput').onchange = async e => {
       if ($('ivtModo')) $('ivtModo').value = proj.ivt.modo ?? 'angular';
     }
     window.Studio.renderBloques?.();
+    window.Studio.syncEditorFromState?.();
     setStatus(`Proyecto '${f.name}' cargado.`);
   } catch (err) {
     setStatus('Error cargando proyecto: ' + err.message, true);

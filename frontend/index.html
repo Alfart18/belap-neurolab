@@ -91,6 +91,28 @@
             </div>
             <div id="halAssignedList" class="flat-list" style="margin-bottom:14px"></div>
 
+            <!-- Puente LSL Nativo para Tobii Pro Spark (60 / 33 Hz) -->
+            <div class="sim-panel" style="margin-top:0;margin-bottom:14px">
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <label class="field-lbl" style="margin:0">Puente LSL Nativo · Tobii Pro Spark (USB)</label>
+                <span class="badge" id="tobiiBridgeBadge">Detenido</span>
+              </div>
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <select id="tobiiBridgeFreqSel" style="width:92px" title="Frecuencia Tobii Pro Spark">
+                  <option value="60" selected>60 Hz</option>
+                  <option value="33">33 Hz</option>
+                </select>
+                <button type="button" class="btn-sm btn-primary" id="tobiiBridgeStartBtn">Iniciar puente LSL</button>
+                <button type="button" class="btn-sm btn-danger" id="tobiiBridgeStopBtn" hidden>Detener</button>
+                <button type="button" class="btn-sm btn-ghost" id="tobiiBridgeCfgToggle">Entorno Python 3.10 ▾</button>
+              </div>
+              <div id="tobiiBridgeCfgBox" style="margin-top:7px" hidden>
+                <label class="field-lbl">Ruta a python.exe con <code>tobii-research</code> (opcional si Python principal &gt; 3.10)</label>
+                <input type="text" id="tobiiBridgePyIn" placeholder="Ej. C:\tobii_env\Scripts\python.exe">
+              </div>
+              <div class="muted mono" id="tobiiBridgeMsg" style="margin-top:5px;font-size:11px">Stream LSL: TobiiPro_Spark_Gaze (9 ch: mirada L/R, pupila L/R, validez, timestamp)</div>
+            </div>
+
             <div class="sim-panel">
               <label class="field-lbl">Simulador de señales LSL (pruebas sin hardware físico)</label>
               <div class="row">
@@ -476,6 +498,7 @@
               <div class="studio-subtabs" id="eegSubtabs">
                 <button type="button" class="active" data-eegtab="psd">PSD (Absoluto y Relativo)</button>
                 <button type="button" data-eegtab="erp">ERP (N200 y P300)</button>
+                <button type="button" data-eegtab="timeline">Evolución Temporal (Comerciales)</button>
                 <button type="button" data-eegtab="signal">Señal Preprocesada</button>
                 <button type="button" data-eegtab="bands">Tabla de Bandas por Canal</button>
                 <button type="button" data-eegtab="events">Eventos y Pupila</button>
@@ -512,6 +535,33 @@
                 <div class="card">
                   <div class="card-head"><h3>Métricas ERP por condición</h3></div>
                   <div class="table-wrap" id="eegErpTableWrap"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-timeline" class="eeg-pane" hidden>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head" style="flex-wrap:wrap;gap:8px">
+                    <div>
+                      <h3>Evolución Temporal Segundo a Segundo (EEG + Bitbrain Ring)</h3>
+                      <span class="muted">Ventanas deslizantes alineadas a <code>t = 0</code> en <code>STIM_START</code> con sub-eventos y ventana SCR (+1 a +5 s)</span>
+                    </div>
+                    <div class="row" style="flex-wrap:wrap;gap:6px">
+                      <select id="eegTlCommSel" style="width:auto;min-width:170px;padding:4px 8px"></select>
+                      <label class="muted" style="font-size:11.5px">Ventana(s)</label>
+                      <input type="number" id="eegTlWinIn" value="2.0" min="0.5" max="10" step="0.5" style="width:64px;padding:4px 6px">
+                      <label class="muted" style="font-size:11.5px">Paso(s)</label>
+                      <input type="number" id="eegTlStepIn" value="0.5" min="0.25" max="5" step="0.25" style="width:64px;padding:4px 6px">
+                      <button type="button" class="btn-sm btn-primary" id="eegTlRunBtn">Actualizar</button>
+                      <a id="eegTlCsvLink" class="btn btn-sm" href="#" download hidden>CSV (R/SPSS)</a>
+                      <a id="eegTlXlsxLink" class="btn btn-sm" href="#" download hidden>Excel (.xlsx)</a>
+                    </div>
+                  </div>
+                  <div id="eegTlMetaBar" class="status-bar" style="margin:0 0 12px">Pulsa Actualizar o cambia a esta pestaña para calcular la serie temporal multimodal.</div>
+                  <div id="eegTlPlot" style="width:100%;min-height:680px"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Sub-eventos del comercial y ventanas fisiológicas SCR (+1 s a +5 s)</h3></div>
+                  <div class="table-wrap" id="eegTlEventsWrap"></div>
                 </div>
               </div>
 
@@ -820,6 +870,33 @@
               <label class="field-lbl">Áreas de interés (<span id="aoiCountLbl">0</span>)</label>
               <div id="aoiList" class="aoi-list"></div>
             </div>
+            <div id="aoiDynPanel" class="crop-box-card" style="margin-top:10px" hidden>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12px;color:var(--primary)">AOI Dinámica · Keyframes</strong>
+                <span class="mono" style="font-size:11px;color:var(--primary)" id="aoiDynBadge">Estática</span>
+              </div>
+              <div class="param-grid" style="margin-top:0;gap:6px">
+                <div>
+                  <label class="field-lbl">Frame inicio</label>
+                  <div class="row" style="gap:4px">
+                    <input id="aoiStartFrame" type="number" min="0" step="1" placeholder="Inicio">
+                    <button type="button" class="btn-sm" id="aoiSetStartHereBtn" title="Usar frame actual">Act.</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="field-lbl">Frame fin</label>
+                  <div class="row" style="gap:4px">
+                    <input id="aoiEndFrame" type="number" min="0" step="1" placeholder="Fin">
+                    <button type="button" class="btn-sm" id="aoiSetEndHereBtn" title="Usar frame actual">Act.</button>
+                  </div>
+                </div>
+              </div>
+              <div class="row" style="margin-top:8px;gap:6px">
+                <button type="button" class="btn-sm btn-primary" id="aoiAddKfBtn" style="flex:1">+ Keyframe (frame actual)</button>
+                <button type="button" class="btn-sm btn-ghost" id="aoiClearKfBtn" title="Eliminar keyframes y volver a AOI estática">Estática</button>
+              </div>
+              <div id="aoiKfList" class="row" style="flex-wrap:wrap;gap:4px;margin-top:6px"></div>
+            </div>
             <button type="button" id="add" class="btn-primary" style="width:100%;margin-top:10px">Guardar bloque</button>
             <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
               <strong style="font-size:12.5px">Bloques configurados (<span id="blockCountLbl">0</span>)</strong>
@@ -1045,10 +1122,24 @@
             <div class="param-grid" style="margin-top:0;margin-bottom:10px">
               <div><label class="field-lbl">Nombre del protocolo</label><input type="text" id="expNameInput" value="Protocolo de Estudio"></div>
               <div><label class="field-lbl">Código de participante (sub-)</label><input type="text" id="expRunPartInput" value="P001"></div>
+              <div>
+                <label class="field-lbl">Orden de estímulos</label>
+                <select id="expOrderSel">
+                  <option value="secuencial">Secuencial (orden fijo)</option>
+                  <option value="aleatorio">Aleatorizado</option>
+                  <option value="contrabalanceado">Contrabalanceado (Cuadrado Latino)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Lavado neutro / baseline entre videos (s)</label>
+                <div class="row" style="gap:8px">
+                  <label class="switch-row" style="margin:0"><input type="checkbox" id="expWashoutChk"> Activar</label>
+                  <input type="number" id="expWashoutDur" value="7" min="1" max="60" step="1" style="width:74px">
+                </div>
+              </div>
             </div>
             <div class="row" style="margin-bottom:10px">
-              <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos</label>
-              <label class="switch-row"><input type="checkbox" id="expRandomize"> Aleatorizar estímulos</label>
+              <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos (STIM_START / STIM_END / SUB_EVENT)</label>
             </div>
             <div class="row" style="padding:8px 10px;border-radius:6px;background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:10px">
               <span class="muted">Añadir bloque:</span>
@@ -1079,11 +1170,29 @@
               <div style="margin-top:8px"><label class="field-lbl">Título</label><input type="text" id="epTitulo"></div>
               <div style="margin-top:8px"><label class="field-lbl">Texto</label><textarea id="epTexto"></textarea></div>
               <div id="epMediaRow" style="margin-top:10px" hidden>
-                <label class="field-lbl">Archivo multimedia</label>
+                <label class="field-lbl">Archivo multimedia (Imagen o Video .mp4 H.264/AAC)</label>
                 <div class="row">
                   <button type="button" class="btn-sm btn-primary" id="epUploadMediaBtn">Cargar archivo</button>
-                  <input type="file" id="epMediaInput" accept="image/*,video/*" hidden>
+                  <input type="file" id="epMediaInput" accept="image/*,video/mp4,video/webm,video/*" hidden>
                   <span class="muted mono" id="epMediaName">Sin archivo</span>
+                </div>
+              </div>
+              <div id="epVideoRow" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)" hidden>
+                <label class="field-lbl">ID de comercial (video_id para STIM_START|id)</label>
+                <input type="text" id="epVideoId" placeholder="Ej. COM_MARCA_A" style="margin-bottom:8px">
+                <div class="row" style="justify-content:space-between;margin-bottom:4px">
+                  <label class="field-lbl" style="margin:0">Sub-eventos temporales LSL</label>
+                  <button type="button" class="btn-sm btn-ghost" id="epSubJsonToggle">Importar JSON</button>
+                </div>
+                <div id="epSubEventsList" class="aoi-list" style="margin-bottom:6px;max-height:140px;overflow:auto"></div>
+                <div class="row" style="gap:6px;margin-bottom:6px">
+                  <input type="text" id="epSubTimeIn" placeholder="00:12.400" style="width:94px" title="Tiempo MM:SS.mmm o segundos">
+                  <input type="text" id="epSubMarkerIn" placeholder="BRAND_ONSET" style="flex:1">
+                  <button type="button" class="btn-sm btn-primary" id="epSubAddBtn">+</button>
+                </div>
+                <div id="epSubJsonBox" style="margin-top:6px" hidden>
+                  <textarea id="epSubJsonIn" style="min-height:76px;font-family:monospace;font-size:11px" placeholder='[{"t":"00:12.400","marker":"BRAND_ONSET"},{"t":"00:18.200","marker":"LOGO_OUT"}]'></textarea>
+                  <button type="button" class="btn-sm" id="epSubJsonApplyBtn" style="margin-top:4px;width:100%">Aplicar JSON / Líneas</button>
                 </div>
               </div>
               <div id="epSurveyRow" style="margin-top:10px" hidden>

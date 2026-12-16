@@ -9,6 +9,7 @@
   let currentSource = null; // 'upload' | 'recording'
   let currentFileName = null;
   let lastResult = null;
+  let lastTimeline = null;
   let activeTab = 'psd';
 
   const PLOT_LAYOUT_BASE = {
@@ -130,6 +131,7 @@
       };
       const res = await (await api('api/eeg/analyze', 'POST', JSON.stringify(payload))).json();
       lastResult = res;
+      lastTimeline = null;
 
       $('eegEmpty').hidden = true;
       $('eegResultsWrap').hidden = false;
@@ -424,6 +426,189 @@
     }, PLOT_CFG);
   }
 
+  // ==================== EVOLUCIÓN TEMPORAL MULTIMODAL (FASE 4) ====================
+  async function cargarEvolucionTemporal(force = false) {
+    if (!currentFileName || !currentSource) return;
+    if (lastTimeline && !force) {
+      renderTimelineChart();
+      return;
+    }
+    const bar = $('eegTlMetaBar');
+    const btn = $('eegTlRunBtn');
+    if (btn) btn.disabled = true;
+    if (bar) { bar.classList.remove('err'); bar.textContent = 'Calculando ventanas deslizantes (FAA · Engagement · Theta Frontal · Ring SCR)...'; }
+    try {
+      const payload = {
+        source: currentSource,
+        file_name: currentFileName,
+        window_s: Number($('eegTlWinIn')?.value) || 2.0,
+        step_s: Number($('eegTlStepIn')?.value) || 0.5,
+        l_freq: Number($('eegLFreq')?.value) || 0.1,
+        h_freq: Number($('eegHFreq')?.value) || 30.0,
+        notch_hz: Number($('eegNotch')?.value) || 60.0,
+        resample_hz: Number($('eegResample')?.value) || 128.0,
+        avg_ref: $('eegAvgRef') ? $('eegAvgRef').checked : true,
+      };
+      const tl = await (await api('api/eeg/timeline', 'POST', JSON.stringify(payload))).json();
+      lastTimeline = tl;
+
+      const sel = $('eegTlCommSel');
+      sel.replaceChildren();
+      (tl.commercials || []).forEach((c, idx) => {
+        sel.add(new Option(`${c.commercial_id} (${c.duration_s} s · ${c.n_windows} vent.)`, String(idx)));
+      });
+      if (tl.csv_url) { $('eegTlCsvLink').href = tl.csv_url; $('eegTlCsvLink').hidden = false; }
+      if (tl.excel_url) { $('eegTlXlsxLink').href = tl.excel_url; $('eegTlXlsxLink').hidden = false; }
+
+      const m = tl.meta || {};
+      const baseTxt = m.has_baseline && m.baseline
+        ? `Baseline: ${m.baseline.marker} (${m.baseline.duration_s} s, columnas normalizadas activas)`
+        : 'Baseline: no detectado';
+      if (bar) {
+        bar.textContent = `Ventana ${m.window_s} s / Paso ${m.step_s} s (Δf=${m.spectral_resolution_hz ?? 0.5} Hz) · FAA: ${(m.faa_pairs_available || []).join(', ') || 'ninguno'} · ${baseTxt} · Ring EDA: ${m.has_ring_eda ? 'Sincronizado (' + m.ring_stream + ')' : 'No presente'}.`;
+      }
+      renderTimelineChart();
+    } catch (err) {
+      if (bar) { bar.classList.add('err'); bar.textContent = 'Error calculando evolución temporal: ' + err.message; }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderTimelineChart() {
+    if (!lastTimeline || !window.Plotly) return;
+    const comms = lastTimeline.commercials || [];
+    const idx = Math.max(0, Math.min(comms.length - 1, Number($('eegTlCommSel')?.value || 0)));
+    const comm = comms[idx];
+    if (!comm || !comm.rows?.length) {
+      $('eegTlPlot').innerHTML = '<div class="empty-state">No hay suficientes muestras para calcular ventanas deslizantes en este segmento.</div>';
+      $('eegTlEventsWrap').innerHTML = '';
+      return;
+    }
+
+    const rows = comm.rows;
+    const xT = rows.map(r => r.t_center_s);
+    const traces = [];
+
+    // Pista 1: Asimetría Alfa Frontal (FAA)
+    const faaSeries = [
+      { key: 'faa_F4_F3', name: 'FAA F4-F3', color: '#0077b6', dash: 'solid' },
+      { key: 'faa_Fp2_Fp1', name: 'FAA Fp2-Fp1', color: '#0284c7', dash: 'dot' },
+      { key: 'faa_AF8_AF7', name: 'FAA AF8-AF7', color: '#0ea5e9', dash: 'dash' },
+    ];
+    let hasFaa = false;
+    faaSeries.forEach(s => {
+      if (rows.some(r => r[s.key] !== null && r[s.key] !== undefined)) {
+        hasFaa = true;
+        traces.push({
+          x: xT, y: rows.map(r => r[s.key]),
+          mode: 'lines+markers', name: s.name,
+          xaxis: 'x', yaxis: 'y',
+          line: { color: s.color, width: 2, dash: s.dash },
+          marker: { size: 4 },
+        });
+      }
+    });
+    if (!hasFaa) {
+      traces.push({ x: xT, y: xT.map(() => null), mode: 'lines', name: 'FAA (sin par frontal)', xaxis: 'x', yaxis: 'y' });
+    }
+
+    // Pista 2: Índice de Engagement β / (α + θ)
+    traces.push({
+      x: xT, y: rows.map(r => r.engagement),
+      mode: 'lines+markers', name: 'Engagement β/(α+θ)',
+      xaxis: 'x', yaxis: 'y2',
+      line: { color: '#15803d', width: 2.2 },
+      marker: { size: 4 },
+      fill: 'tozeroy', fillcolor: 'rgba(21, 128, 61, 0.08)',
+    });
+
+    // Pista 3: Potencia Theta Frontal (4–8 Hz)
+    traces.push({
+      x: xT, y: rows.map(r => r.frontal_theta_rel_pct),
+      mode: 'lines+markers', name: 'Theta Frontal (%)',
+      xaxis: 'x', yaxis: 'y3',
+      line: { color: '#7c3aed', width: 2.2 },
+      marker: { size: 4 },
+      fill: 'tozeroy', fillcolor: 'rgba(124, 58, 237, 0.08)',
+    });
+
+    // Pista 4: Señal fásica GSR (SCR µS) del Bitbrain Ring
+    if (comm.ring_trace && comm.ring_trace.t_rel_s?.length) {
+      traces.push({
+        x: comm.ring_trace.t_rel_s, y: comm.ring_trace.scr_phasic_uS,
+        mode: 'lines', name: 'Ring SCR fásica (µS)',
+        xaxis: 'x', yaxis: 'y4',
+        line: { color: '#d97706', width: 2.0 },
+        fill: 'tozeroy', fillcolor: 'rgba(217, 119, 6, 0.12)',
+      });
+    } else {
+      traces.push({
+        x: xT, y: rows.map(r => r.scr_phasic_uS),
+        mode: 'lines', name: 'Ring SCR (no presente)',
+        xaxis: 'x', yaxis: 'y4',
+        line: { color: '#94a3b8', width: 1.5, dash: 'dot' },
+      });
+    }
+
+    // Líneas verticales etiquetadas con sub-eventos + sombreado fisiológico SCR [+1 s, +5 s]
+    const shapes = [];
+    const annotations = [];
+    (comm.sub_events || []).forEach((ev, eIdx) => {
+      shapes.push({
+        type: 'line', xref: 'x', yref: 'paper',
+        x0: ev.t_rel_s, x1: ev.t_rel_s, y0: 0, y1: 1,
+        line: { color: '#dc2626', width: 1.4, dash: 'dash' },
+      });
+      // Ventana fisiológica SCR (+1 s a +5 s) en la pista 4 (domain [0.00, 0.21])
+      shapes.push({
+        type: 'rect', xref: 'x', yref: 'paper',
+        x0: ev.scr_win_start_s, x1: ev.scr_win_end_s, y0: 0.0, y1: 0.21,
+        fillcolor: 'rgba(245, 158, 11, 0.16)', line: { width: 0 },
+      });
+      annotations.push({
+        x: ev.t_rel_s, y: 1.02 - (eIdx % 2) * 0.04,
+        xref: 'x', yref: 'paper',
+        text: `<b>${ev.label}</b> (${ev.t_rel_s.toFixed(1)}s)`,
+        showarrow: false,
+        font: { size: 10.5, color: '#b91c1c' },
+        bgcolor: 'rgba(255,255,255,0.88)',
+        bordercolor: 'rgba(220,38,38,0.35)',
+        borderwidth: 1,
+      });
+    });
+
+    Plotly.newPlot('eegTlPlot', traces, {
+      ...PLOT_LAYOUT_BASE,
+      height: 700,
+      margin: { t: 46, b: 48, l: 74, r: 22 },
+      legend: { orientation: 'h', y: -0.09 },
+      xaxis: {
+        title: `Tiempo relativo desde STIM_START|${comm.commercial_id} (s)`,
+        range: [0, Math.max(comm.duration_s, xT[xT.length - 1] || 1)],
+        gridcolor: '#e2e8f0',
+        zeroline: true,
+      },
+      yaxis:  { domain: [0.78, 1.00], title: 'FAA (log)', gridcolor: '#e2e8f0', zeroline: true, zerolinecolor: '#64748b' },
+      yaxis2: { domain: [0.52, 0.73], title: 'Engagement', gridcolor: '#e2e8f0' },
+      yaxis3: { domain: [0.26, 0.47], title: 'Theta Fr. (%)', gridcolor: '#e2e8f0' },
+      yaxis4: { domain: [0.00, 0.21], title: 'SCR (µS)', gridcolor: '#e2e8f0', zeroline: true },
+      shapes,
+      annotations,
+    }, PLOT_CFG);
+
+    const colsEv = [
+      { key: 't_rel_s', label: 't relativo (s)' },
+      { key: 'label', label: 'Sub-evento comercial' },
+      { key: 'scr_win_start_s', label: 'Ventana SCR inicio (+1 s)' },
+      { key: 'scr_win_end_s', label: 'Ventana SCR fin (+5 s)' },
+    ];
+    $('eegTlEventsWrap').innerHTML = renderTableHtml(colsEv, comm.sub_events || []);
+  }
+
+  $('eegTlRunBtn').onclick = () => cargarEvolucionTemporal(true);
+  $('eegTlCommSel').onchange = renderTimelineChart;
+
   function cambiarSubtabEeg(tab) {
     activeTab = tab;
     $('eegSubtabs').querySelectorAll('button').forEach(b => {
@@ -435,6 +620,7 @@
     if (!lastResult) return;
     if (tab === 'psd') renderPsdChart();
     else if (tab === 'erp') renderErpCharts();
+    else if (tab === 'timeline') cargarEvolucionTemporal(false);
     else if (tab === 'signal') renderSignalChart();
     else if (tab === 'events') renderPupilChart();
   }

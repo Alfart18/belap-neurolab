@@ -376,12 +376,110 @@
     else if (k === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('undoArea').click(); }
   });
 
-  // ==================== EDITOR ROI + AOIs ====================
-  function clonarAreas(arr) {
-    return (arr || []).map(a => ({
-      ...a,
-      puntos: a.puntos ? a.puntos.map(p => [p[0], p[1]]) : undefined,
+  // ==================== EDITOR ROI + AOIs (Estáticas y Dinámicas) ====================
+  function clonarKeyframes(kfs) {
+    if (!Array.isArray(kfs) || !kfs.length) return undefined;
+    return kfs.map(k => ({
+      frame: Number(k.frame),
+      x1: k.x1, y1: k.y1, x2: k.x2, y2: k.y2,
+      puntos: k.puntos ? k.puntos.map(p => [p[0], p[1]]) : undefined,
     }));
+  }
+
+  function clonarAreas(arr) {
+    return (arr || []).map(a => {
+      const out = {
+        ...a,
+        puntos: a.puntos ? a.puntos.map(p => [p[0], p[1]]) : undefined,
+      };
+      if (Array.isArray(a.keyframes) && a.keyframes.length) out.keyframes = clonarKeyframes(a.keyframes);
+      else delete out.keyframes;
+      if (a.start_frame == null || a.start_frame === '') delete out.start_frame;
+      if (a.end_frame == null || a.end_frame === '') delete out.end_frame;
+      return out;
+    });
+  }
+
+  function esAoiDinamicaJS(a) {
+    if (!a) return false;
+    return a.start_frame != null || a.end_frame != null || (Array.isArray(a.keyframes) && a.keyframes.length > 0);
+  }
+
+  function interpolarAoiJS(a, frame) {
+    if (!a) return null;
+    const f = Number(frame || 0);
+    const inRange = (a.start_frame == null || f >= Number(a.start_frame)) && (a.end_frame == null || f <= Number(a.end_frame));
+    const kfs = Array.isArray(a.keyframes) ? a.keyframes : [];
+    if (!kfs.length) return { ...a, _active: inRange };
+
+    let g;
+    if (kfs.length === 1 || f <= kfs[0].frame) {
+      g = kfs[0];
+    } else if (f >= kfs[kfs.length - 1].frame) {
+      g = kfs[kfs.length - 1];
+    } else {
+      let k0 = kfs[0], k1 = kfs[kfs.length - 1];
+      for (let i = 0; i < kfs.length - 1; i++) {
+        if (kfs[i].frame <= f && f <= kfs[i + 1].frame) { k0 = kfs[i]; k1 = kfs[i + 1]; break; }
+      }
+      const denom = k1.frame - k0.frame;
+      const alpha = denom > 1e-9 ? (f - k0.frame) / denom : 0;
+      if (a.tipo === 'poly' && k0.puntos && k1.puntos && k0.puntos.length === k1.puntos.length) {
+        const pts = k0.puntos.map((p, idx) => [
+          Math.round((1 - alpha) * p[0] + alpha * k1.puntos[idx][0]),
+          Math.round((1 - alpha) * p[1] + alpha * k1.puntos[idx][1]),
+        ]);
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        g = { puntos: pts, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+      } else {
+        g = {
+          x1: Math.round((1 - alpha) * k0.x1 + alpha * k1.x1),
+          y1: Math.round((1 - alpha) * k0.y1 + alpha * k1.y1),
+          x2: Math.round((1 - alpha) * k0.x2 + alpha * k1.x2),
+          y2: Math.round((1 - alpha) * k0.y2 + alpha * k1.y2),
+        };
+      }
+    }
+    return {
+      ...a,
+      x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2,
+      puntos: g.puntos ? g.puntos.map(p => [p[0], p[1]]) : a.puntos,
+      _active: inRange,
+    };
+  }
+
+  function sincronizarAoisAlFrame(frame) {
+    const f = Number(frame ?? state.refFrame ?? 0);
+    state.areas.forEach(a => {
+      if (!Array.isArray(a.keyframes) || !a.keyframes.length) return;
+      const geom = interpolarAoiJS(a, f);
+      if (!geom) return;
+      a.x1 = geom.x1; a.y1 = geom.y1; a.x2 = geom.x2; a.y2 = geom.y2;
+      if (a.tipo === 'poly' && geom.puntos) a.puntos = geom.puntos.map(p => [p[0], p[1]]);
+    });
+  }
+
+  function upsertKeyframeEnFrame(a, frame) {
+    if (!a) return false;
+    const f = Math.max(0, Math.round(Number(frame ?? state.refFrame ?? 0)));
+    if (!Array.isArray(a.keyframes)) a.keyframes = [];
+    if (a.tipo === 'poly') {
+      const lockedN = a.vertex_count || (a.keyframes.length ? a.keyframes[0].puntos?.length : a.puntos?.length);
+      if (!Array.isArray(a.puntos) || a.puntos.length < 3 || (lockedN && a.puntos.length !== lockedN)) {
+        setStatus(`Polígono dinámico bloqueado en ${lockedN} vértices (orden 1..${lockedN}). Mueve los vértices existentes sin alterar su cantidad.`, true);
+        return false;
+      }
+      a.vertex_count = lockedN;
+      a.vertex_order_locked = true;
+    }
+    const entry = a.tipo === 'poly'
+      ? { frame: f, puntos: a.puntos.map(p => [p[0], p[1]]), x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 }
+      : { frame: f, x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 };
+    const exIdx = a.keyframes.findIndex(k => Math.round(Number(k.frame)) === f);
+    if (exIdx >= 0) a.keyframes[exIdx] = entry;
+    else a.keyframes.push(entry);
+    a.keyframes.sort((k1, k2) => Number(k1.frame) - Number(k2.frame));
+    return true;
   }
 
   function actualizarRoiBadge() {
@@ -479,7 +577,9 @@
     state.foto = f;
     state.refTime = movie.currentTime;
     state.refFrame = frameActual();
+    sincronizarAoisAlFrame(state.refFrame);
     $('capturedFrameLbl').textContent = `Frame #${state.refFrame} (${state.refTime.toFixed(3)} s)`;
+    renderAoiDynPanel();
     pintar();
   }
 
@@ -597,10 +697,18 @@
     ctx.font = `700 ${fs}px "Segoe UI", system-ui, sans-serif`;
 
     const lista = tempRect ? [...state.areas, tempRect] : state.areas;
+    const curFrameRef = Number(state.refFrame || 0);
     lista.forEach((a, idx) => {
       const sel = (!tempRect && idx === state.selectedArea);
-      ctx.strokeStyle = sel ? '#f59e0b' : '#14b8a6';
-      ctx.fillStyle = sel ? 'rgba(245, 158, 11, 0.22)' : 'rgba(20, 184, 166, 0.18)';
+      const isDyn = esAoiDinamicaJS(a);
+      const outOfRange = isDyn && ((a.start_frame != null && curFrameRef < a.start_frame) || (a.end_frame != null && curFrameRef > a.end_frame));
+      ctx.save();
+      if (outOfRange) {
+        ctx.setLineDash([8, 6]);
+        ctx.globalAlpha = 0.45;
+      }
+      ctx.strokeStyle = sel ? '#f59e0b' : (isDyn ? '#38bdf8' : '#14b8a6');
+      ctx.fillStyle = sel ? 'rgba(245, 158, 11, 0.22)' : (isDyn ? 'rgba(56, 189, 248, 0.16)' : 'rgba(20, 184, 166, 0.18)');
       ctx.lineWidth = Math.max(2.5, board.width / 420);
 
       let lx = a.x1, lyRef = a.y1;
@@ -615,9 +723,19 @@
 
         if (sel) {
           const hs = Math.max(6, board.width / 160);
-          ctx.fillStyle = '#fff'; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2;
-          a.puntos.forEach(([vx, vy]) => {
-            ctx.beginPath(); ctx.arc(vx, vy, hs, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.setLineDash([]);
+          const isLockedPoly = Array.isArray(a.keyframes) && a.keyframes.length > 0;
+          a.puntos.forEach(([vx, vy], vIdx) => {
+            ctx.fillStyle = '#fff'; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(vx, vy, isLockedPoly ? hs * 1.25 : hs, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            if (isLockedPoly) {
+              ctx.fillStyle = '#0f172a';
+              ctx.font = `700 ${Math.max(10, Math.round(hs * 1.25))}px "Segoe UI", sans-serif`;
+              ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(String(vIdx + 1), vx, vy + 0.5);
+              ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+              ctx.font = `700 ${fs}px "Segoe UI", system-ui, sans-serif`;
+            }
           });
         }
       } else {
@@ -625,6 +743,7 @@
         ctx.strokeRect(a.x1, a.y1, a.x2 - a.x1, a.y2 - a.y1);
         if (sel && !tempRect) {
           const hs = Math.max(6, board.width / 160);
+          ctx.setLineDash([]);
           ctx.fillStyle = '#fff'; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2;
           [[a.x1, a.y1], [a.x2, a.y1], [a.x1, a.y2], [a.x2, a.y2]].forEach(([cx, cy]) => {
             ctx.fillRect(cx - hs, cy - hs, hs * 2, hs * 2);
@@ -633,12 +752,15 @@
         }
       }
 
-      const tw = ctx.measureText(a.nombre).width + 12, th = fs + 10;
+      const kfCount = Array.isArray(a.keyframes) ? a.keyframes.length : 0;
+      const lblTxt = kfCount ? `${a.nombre} [${kfCount} KF${outOfRange ? ' · inactiva' : ''}]` : a.nombre;
+      const tw = ctx.measureText(lblTxt).width + 12, th = fs + 10;
       const ly = lyRef >= th ? lyRef - th : lyRef;
-      ctx.fillStyle = sel ? '#b45309' : '#0f5149';
+      ctx.fillStyle = sel ? '#b45309' : (isDyn ? '#0369a1' : '#0f5149');
       ctx.fillRect(lx, ly, tw, th);
       ctx.fillStyle = '#fff';
-      ctx.fillText(a.nombre, lx + 6, ly + fs + 1);
+      ctx.fillText(lblTxt, lx + 6, ly + fs + 1);
+      ctx.restore();
     });
 
     if (polyDraft.length) {
@@ -860,6 +982,11 @@
           actualizarRoiBadge();
         }
       }
+    } else if (['move', 'resize', 'move-vertex'].includes(dragMode) && state.selectedArea >= 0) {
+      const a = state.areas[state.selectedArea];
+      if (a && Array.isArray(a.keyframes) && a.keyframes.length > 0) {
+        upsertKeyframeEnFrame(a, state.refFrame ?? frameActual());
+      }
     }
     dragMode = null; dragCorner = null; anchor = null;
     pintar(); renderAoiList();
@@ -876,7 +1003,8 @@
 
       const chip = document.createElement('span');
       chip.className = 'type-chip';
-      chip.textContent = a.tipo === 'poly' ? `POLY ${a.puntos?.length || 0}` : 'RECT';
+      const kfN = Array.isArray(a.keyframes) ? a.keyframes.length : 0;
+      chip.textContent = (a.tipo === 'poly' ? `POLY ${a.puntos?.length || 0}` : 'RECT') + (kfN ? ` · ${kfN}KF` : (a.start_frame != null || a.end_frame != null ? ' · T' : ''));
 
       const inp = document.createElement('input');
       inp.type = 'text'; inp.value = a.nombre; inp.onclick = e => e.stopPropagation();
@@ -899,7 +1027,101 @@
       row.append(chip, inp, del);
       el.append(row);
     });
+    renderAoiDynPanel();
   }
+
+  function renderAoiDynPanel() {
+    const panel = $('aoiDynPanel');
+    if (!panel) return;
+    const a = state.areas[state.selectedArea];
+    panel.hidden = !a;
+    if (!a) return;
+
+    const kfs = Array.isArray(a.keyframes) ? a.keyframes : [];
+    const polyLockTxt = (a.tipo === 'poly' && kfs.length) ? ` · ${a.puntos?.length || 0}v fijos` : '';
+    $('aoiDynBadge').textContent = kfs.length
+      ? `${kfs.length} KF${polyLockTxt}`
+      : (a.start_frame != null || a.end_frame != null ? 'Rango temporal' : 'Estática');
+    $('aoiStartFrame').value = a.start_frame != null ? String(Math.round(a.start_frame)) : '';
+    $('aoiEndFrame').value = a.end_frame != null ? String(Math.round(a.end_frame)) : '';
+
+    const list = $('aoiKfList');
+    list.replaceChildren();
+    if (!kfs.length) {
+      list.innerHTML = '<span class="muted" style="font-size:11px">Captura otro fotograma, mueve/redimensiona la AOI y pulsa + Keyframe.</span>';
+      return;
+    }
+    kfs.forEach((kf, ki) => {
+      const chip = document.createElement('div');
+      chip.className = 'row';
+      chip.style.gap = '2px';
+      const jump = document.createElement('button');
+      jump.type = 'button'; jump.className = 'btn-sm';
+      jump.textContent = `F:${Math.round(kf.frame)}`;
+      jump.title = 'Saltar video y capturar este fotograma';
+      jump.onclick = () => {
+        if (movie.readyState >= 2) {
+          irAFotograma(kf.frame);
+          movie.addEventListener('seeked', () => capturarFrame(), { once: true });
+        } else {
+          state.refFrame = Math.round(kf.frame);
+          sincronizarAoisAlFrame(state.refFrame);
+          pintar();
+        }
+      };
+      const rm = document.createElement('button');
+      rm.type = 'button'; rm.className = 'btn-sm btn-ghost';
+      rm.textContent = '×';
+      rm.onclick = () => {
+        a.keyframes.splice(ki, 1);
+        if (!a.keyframes.length) delete a.keyframes;
+        state.dirty = true;
+        renderAoiList(); pintar();
+      };
+      chip.append(jump, rm);
+      list.append(chip);
+    });
+  }
+
+  $('aoiStartFrame').onchange = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    const v = $('aoiStartFrame').value.trim();
+    if (v === '') delete a.start_frame;
+    else a.start_frame = Math.max(0, Math.round(Number(v)));
+    state.dirty = true; renderAoiList(); pintar();
+  };
+  $('aoiEndFrame').onchange = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    const v = $('aoiEndFrame').value.trim();
+    if (v === '') delete a.end_frame;
+    else a.end_frame = Math.max(0, Math.round(Number(v)));
+    state.dirty = true; renderAoiList(); pintar();
+  };
+  $('aoiSetStartHereBtn').onclick = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    a.start_frame = Math.max(0, Math.round(state.refFrame ?? frameActual()));
+    state.dirty = true; renderAoiList(); pintar();
+  };
+  $('aoiSetEndHereBtn').onclick = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    a.end_frame = Math.max(0, Math.round(state.refFrame ?? frameActual()));
+    state.dirty = true; renderAoiList(); pintar();
+  };
+  $('aoiAddKfBtn').onclick = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    const f = Math.max(0, Math.round(state.refFrame ?? frameActual()));
+    upsertKeyframeEnFrame(a, f);
+    state.dirty = true;
+    renderAoiList(); pintar();
+    setStatus(`Keyframe guardado en Frame #${f} para AOI "${a.nombre}" (${a.keyframes.length} keyframes).`);
+  };
+  $('aoiClearKfBtn').onclick = () => {
+    const a = state.areas[state.selectedArea]; if (!a) return;
+    delete a.keyframes; delete a.start_frame; delete a.end_frame;
+    state.dirty = true;
+    renderAoiList(); pintar();
+    setStatus(`AOI "${a.nombre}" restaurada a estática.`);
+  };
 
   $('undoArea').onclick = () => {
     if (polyDraft.length) { polyDraft.pop(); $('finishPolyBtn').hidden = polyDraft.length < 3; pintar(); return; }
@@ -935,12 +1157,25 @@
       const w = board.width || movie.videoWidth || 1920, h = board.height || movie.videoHeight || 1080;
       const sx = w / (tpl.referencia_ancho || w), sy = h / (tpl.referencia_alto || h);
       state.areas = tpl.apartados.map(a => {
+        const extra = {};
+        if (a.start_frame != null) extra.start_frame = Number(a.start_frame);
+        if (a.end_frame != null) extra.end_frame = Number(a.end_frame);
+        if (Array.isArray(a.keyframes) && a.keyframes.length) {
+          extra.keyframes = a.keyframes.map(k => {
+            if (a.tipo === 'poly' && Array.isArray(k.puntos)) {
+              const pts = k.puntos.map(p => [Math.round(p[0] * sx), Math.round(p[1] * sy)]);
+              const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+              return { frame: Number(k.frame), puntos: pts, x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys) };
+            }
+            return { frame: Number(k.frame), x1: Math.round(k.x1 * sx), x2: Math.round(k.x2 * sx), y1: Math.round(k.y1 * sy), y2: Math.round(k.y2 * sy) };
+          });
+        }
         if (a.tipo === 'poly' && Array.isArray(a.puntos)) {
           const pts = a.puntos.map(p => [Math.round(p[0] * sx), Math.round(p[1] * sy)]);
           const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-          return { nombre: String(a.nombre), tipo: 'poly', puntos: pts, x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys) };
+          return { nombre: String(a.nombre), tipo: 'poly', puntos: pts, x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys), ...extra };
         }
-        return { nombre: String(a.nombre), tipo: 'rect', x1: Math.round(a.x1 * sx), x2: Math.round(a.x2 * sx), y1: Math.round(a.y1 * sy), y2: Math.round(a.y2 * sy) };
+        return { nombre: String(a.nombre), tipo: 'rect', x1: Math.round(a.x1 * sx), x2: Math.round(a.x2 * sx), y1: Math.round(a.y1 * sy), y2: Math.round(a.y2 * sy), ...extra };
       });
       if (tpl.recorte) {
         state.roiCrop = {
