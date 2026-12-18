@@ -541,5 +541,96 @@ class TestV32DesktopUiUxBackend(unittest.TestCase):
             self.assertEqual(p2["handedness"], "Diestro")
 
 
+class TestV321StabilizationAndNeuroViews(unittest.TestCase):
+    def test_duplicate_serial_rejected_in_catalog(self):
+        from backend.hal.catalog import DeviceConfigStore
+
+        with tempfile.TemporaryDirectory(prefix="belap_v321_cat_") as td:
+            store = DeviceConfigStore(Path(td) / "devices.json")
+            d1 = store.save_device({"device_type": "bth_diadem_ec", "name": "diadem_1", "serial": "BBT-E12-DUP01"})
+            # Actualizar el mismo UUID con el mismo serial sí está permitido
+            store.save_device({"uuid": d1["uuid"], "device_type": "bth_diadem_ec", "name": "diadem_1_edit", "serial": "BBT-E12-DUP01"})
+            # Registrar otro dispositivo distinto con el mismo serial debe fallar
+            with self.assertRaises(ValueError):
+                store.save_device({"device_type": "bth_diadem_ec", "name": "diadem_2", "serial": "BBT-E12-DUP01"})
+
+    def test_sync_audit_chunked_lsl_stream_zero_false_drops(self):
+        with tempfile.TemporaryDirectory(prefix="belap_v321_chunk_") as td:
+            xp = Path(td) / "chunked_clean.xdf"
+            w = XDFWriter(xp)
+            w.write_stream_header(
+                1,
+                build_stream_header_xml("SIM_bth_diadem_ec_eeg", "EEG", 2, 256.0, "float32", "s_eeg", "host", ["F3", "F4"]),
+            )
+            # Simular 100 chunks limpios de 8 muestras a 256 Hz (dt intra-chunk ~ 0.0001 s, salto entre chunks = 8/256 s)
+            ts_chunks = []
+            t_cur = 100.0
+            for _ in range(100):
+                for j in range(8):
+                    ts_chunks.append(t_cur + j * 0.00005)
+                t_cur += 8.0 / 256.0
+            w.write_samples(1, "float32", [[1.0, -1.0]] * len(ts_chunks), ts_chunks)
+            w.write_clock_offset(1, 100.5, 0.0002)
+            w.write_stream_footer(1, ts_chunks[0], ts_chunks[-1], len(ts_chunks), [(100.5, 0.0002)])
+            w.close()
+
+            aud = auditar_sincronizacion_xdf(xp)
+            st0 = aud["streams"][0]
+            self.assertEqual(st0["gap_count"], 0)
+            self.assertEqual(st0["dropped_samples_est"], 0)
+            self.assertEqual(st0["status"], "ok")
+            self.assertEqual(aud["overall_status"], "ok")
+
+    def test_advanced_eeg_neuro_visualizations_payload(self):
+        from backend.eeg_analysis import ejecutar_pipeline_eeg
+
+        with tempfile.TemporaryDirectory(prefix="belap_v321_adv_") as td:
+            xp = Path(td) / "sub-P009_ses-S001_task-Adv_run-001.xdf"
+            chs = ["AF7", "Fp1", "Fp2", "AF8", "F3", "F4", "P3", "P4", "PO7", "O1", "O2", "PO8"]
+            sf = 256.0
+            n = int(sf * 8.0)
+            t = np.arange(n) / sf
+            rng = np.random.default_rng(7)
+            data = rng.normal(0.0, 2.0, size=(n, len(chs)))
+            # Inyectar Alpha 10 Hz en occipitales y Beta 18 Hz en frontales
+            for c in ("O1", "O2", "PO7", "PO8"):
+                data[:, chs.index(c)] += 18.0 * np.sin(2 * np.pi * 10.0 * t)
+            for c in ("F3", "F4", "Fp1", "Fp2"):
+                data[:, chs.index(c)] += 12.0 * np.sin(2 * np.pi * 18.0 * t)
+
+            w = XDFWriter(xp)
+            w.write_stream_header(1, build_stream_header_xml("Diadem_EEG", "EEG", len(chs), sf, "float32", "s1", "host", chs))
+            w.write_samples(1, "float32", data.tolist(), (500.0 + t).tolist())
+            w.write_stream_footer(1, 500.0, 500.0 + float(t[-1]), n, [])
+            w.close()
+
+            res = ejecutar_pipeline_eeg(xp, l_freq=0.5, h_freq=30.0, notch_hz=60.0, resample_hz=128.0)
+            adv = res.get("advanced") or {}
+            # 1. Espectrograma STFT
+            spec = adv["spectrogram"]
+            self.assertGreater(len(spec["times_s"]), 5)
+            self.assertGreater(len(spec["freqs_hz"]), 10)
+            self.assertIn("Global", spec["z_db"])
+            self.assertEqual(len(spec["z_db"]["Global"]), len(spec["freqs_hz"]))
+            # 2. Evolución de bandas
+            evo = adv["band_evolution"]
+            self.assertEqual(len(evo["series"]["Alpha"]), len(evo["times_s"]))
+            # 3. Mapa topográfico 2D
+            topo = adv["topomap"]
+            self.assertEqual(len(topo["electrodes"]), 12)
+            for m in ("Delta", "Theta", "Alpha", "Beta", "Engagement"):
+                self.assertIn(m, topo["grids"])
+                self.assertEqual(len(topo["grids"][m]), 35)
+            # 4. Perfil por lóbulos
+            lobes = {r["lobe"] for r in adv["lobe_profile"]}
+            self.assertTrue({"Frontal", "Parietal", "Occipital"}.issubset(lobes))
+            # 5. Conectividad funcional
+            conn = adv["connectivity"]
+            self.assertEqual(len(conn["global"]), 12)
+            self.assertEqual(len(conn["alpha"]), 12)
+            self.assertEqual(len(conn["theta"]), 12)
+            self.assertAlmostEqual(conn["global"][0][0], 1.0, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()

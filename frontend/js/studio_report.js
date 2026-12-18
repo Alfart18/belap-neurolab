@@ -3,14 +3,7 @@
    gráficos Plotly clínicos (plotly_white), Biometría y Comparador A/B
    ========================================================================== */
 (() => {
-  const { $, api, switchView, escapeHtml, HeatmapRenderer } = window.Studio;
-
-  const LIGHT_LAYOUT = {
-    template: 'plotly_white',
-    paper_bgcolor: '#ffffff',
-    plot_bgcolor: '#fafbfc',
-    font: { family: '"Segoe UI", system-ui, sans-serif', color: '#0f172a', size: 12 },
-  };
+  const { $, api, switchView, escapeHtml, HeatmapRenderer, getPlotlyTheme } = window.Studio;
   const PLOT_CFG = { responsive: true, displaylogo: false };
 
   let currentReport = null;
@@ -413,24 +406,25 @@
     } else if (r.valence != null && r.arousal != null) {
       pts.push({ x: r.valence, y: r.arousal, name: b.nombre, size: 22 });
     }
+    const thPlot = getPlotlyTheme();
     if (pts.length) {
       Plotly.newPlot('smCircumplexPlot', [{
         type: 'scatter', mode: 'markers+text',
         x: pts.map(p => p.x), y: pts.map(p => p.y), text: pts.map(p => p.name),
-        textposition: 'top center', textfont: { color: '#0f172a', size: 11 },
+        textposition: 'top center', textfont: { color: thPlot.textcolor, size: 11 },
         marker: {
           size: pts.map(p => p.size),
           color: pts.map(p => p.y),
           colorscale: [[0, '#0077b6'], [0.5, '#d97706'], [1, '#dc2626']],
-          line: { color: '#ffffff', width: 2 },
+          line: { color: thPlot.isDark ? '#141B24' : '#ffffff', width: 2 },
         },
         hovertemplate: '<b>%{text}</b><br>Valencia: %{x:.1f}<br>Activación: %{y:.1f}<extra></extra>',
       }], {
-        ...LIGHT_LAYOUT,
+        ...thPlot.base,
         height: 325, margin: { t: 20, b: 46, l: 55, r: 20 },
-        xaxis: { title: 'Valencia FAA exploratoria (−100 · +100)', range: [-100, 100], zeroline: true, zerolinecolor: '#94a3b8', gridcolor: '#e2e8f0' },
-        yaxis: { title: 'Activación exploratoria (0–100)', range: [0, 100], gridcolor: '#e2e8f0' },
-        shapes: [{ type: 'line', x0: -100, x1: 100, y0: 50, y1: 50, line: { color: '#94a3b8', dash: 'dot', width: 1.3 } }],
+        xaxis: { title: 'Valencia FAA exploratoria (−100 · +100)', range: [-100, 100], zeroline: true, zerolinecolor: thPlot.zerolinecolor, gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Activación exploratoria (0–100)', range: [0, 100], gridcolor: thPlot.gridcolor },
+        shapes: [{ type: 'line', x0: -100, x1: 100, y0: 50, y1: 50, line: { color: thPlot.zerolinecolor, dash: 'dot', width: 1.3 } }],
       }, PLOT_CFG);
     } else {
       $('smCircumplexPlot').innerHTML = '<div class="empty-state">Requiere EEG frontal bilateral + EDA/Pupila simultáneos para graficar Valencia × Activación.</div>';
@@ -444,10 +438,10 @@
     if (tp.memorization?.length) tempTraces.push({ x: tp.s, y: tp.memorization, mode: 'lines', name: 'Índice Theta', line: { color: '#7c3aed', width: 1.8 } });
     if (tempTraces.length) {
       Plotly.newPlot('smTemporalPlot', tempTraces, {
-        ...LIGHT_LAYOUT,
+        ...thPlot.base,
         height: 325, margin: { t: 24, b: 46, l: 50, r: 16 },
-        xaxis: { title: 'Tiempo del bloque (s)', gridcolor: '#e2e8f0' },
-        yaxis: { title: 'Índice exploratorio (0–100)', range: [0, 100], gridcolor: '#e2e8f0' },
+        xaxis: { title: 'Tiempo del bloque (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Índice exploratorio (0–100)', range: [0, 100], gridcolor: thPlot.gridcolor },
         legend: { orientation: 'h', y: 1.12 },
       }, PLOT_CFG);
     } else {
@@ -467,9 +461,10 @@
   }
   window.addEventListener('resize', redimensionarGraficosVisibles);
 
-  // ==================== GRÁFICOS PLOTLY CLÍNICOS (LIGHT THEME) ====================
+  // ==================== GRÁFICOS PLOTLY CLÍNICOS (THEME-AWARE) ====================
   function renderAoiChart(b) {
     if (!window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const areas = b.areas || [];
     const figData = [{
       type: 'bar', orientation: 'h',
@@ -480,16 +475,17 @@
       marker: { color: areas.map(a => a.Área === 'Fuera de apartados' ? '#94a3b8' : '#0077b6') },
     }];
     Plotly.newPlot('aoiBarPlot', figData, {
-      ...LIGHT_LAYOUT,
+      ...thPlot.base,
       height: Math.max(260, 48 * areas.length + 90),
       margin: { t: 20, b: 44, l: 150, r: 30 },
-      xaxis: { title: 'Tiempo de mirada (s)', gridcolor: '#e2e8f0' },
+      xaxis: { title: 'Tiempo de mirada (s)', gridcolor: thPlot.gridcolor },
       yaxis: { automargin: true },
     }, PLOT_CFG);
   }
 
   function renderTransitionsChart(b) {
     if (!window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const tr = b.transiciones;
     const div = $('transPlot');
     if (!tr || !tr.columns || tr.columns.length < 2 || !tr.rows.length) {
@@ -505,7 +501,7 @@
       texttemplate: '%{text}',
       hovertemplate: 'Origen: %{y}<br>Destino: %{x}<br>Saltos: <b>%{z}</b><extra></extra>',
     }], {
-      ...LIGHT_LAYOUT,
+      ...thPlot.base,
       height: Math.max(300, 56 * origs.length + 120),
       margin: { t: 24, b: 60, l: 130, r: 30 },
       xaxis: { title: 'AOI Destino' }, yaxis: { title: 'AOI Origen', autorange: 'reversed' },
@@ -570,15 +566,16 @@
       });
     }
 
+    const thPlot = getPlotlyTheme();
     const nRows = Math.max(1, panels.length);
     const gap = 0.045;
     const hEach = (1.0 - gap * (nRows - 1)) / nRows;
     const layout = {
-      ...LIGHT_LAYOUT,
+      ...thPlot.base,
       height: Math.max(360, nRows * 175 + 90),
       margin: { t: 36, b: 48, l: 100, r: 24 },
       legend: { orientation: 'h', y: 1.04 },
-      xaxis: { title: 'Segundos desde el inicio del bloque', gridcolor: '#e2e8f0', anchor: nRows === 1 ? 'y' : ('y' + nRows) },
+      xaxis: { title: 'Segundos desde el inicio del bloque', gridcolor: thPlot.gridcolor, anchor: nRows === 1 ? 'y' : ('y' + nRows) },
     };
 
     panels.forEach((p, idx) => {
@@ -589,7 +586,7 @@
       layout[yKey] = {
         title: p.title,
         domain: [bot, top],
-        gridcolor: '#e2e8f0',
+        gridcolor: thPlot.gridcolor,
         showticklabels: !p.hideTicks,
       };
     });

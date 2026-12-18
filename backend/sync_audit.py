@@ -45,7 +45,7 @@ def auditar_sincronizacion_xdf(xdf_path: str | Path) -> dict:
         srate_eff = round((n - 1) / dur, 2) if (n >= 2 and dur > 0.05) else 0.0
         dt = np.diff(ts) if n >= 2 else np.array([], dtype=np.float64)
 
-        non_mono = int(np.sum(dt <= 0)) if len(dt) else 0
+        non_mono = int(np.sum(dt < 0)) if len(dt) else 0
         pos_dt = dt[dt > 0]
         jitter_p95_ms = 0.0
         jitter_iqr_ms = 0.0
@@ -54,23 +54,52 @@ def auditar_sincronizacion_xdf(xdf_path: str | Path) -> dict:
         max_gap_ms = 0.0
         status = "ok"
 
-        if not is_irregular and len(pos_dt) >= 2:
+        if not is_irregular and len(dt) >= 2:
             expected_dt = 1.0 / srate_nom
-            err_ms = np.abs(pos_dt - expected_dt) * 1000.0
-            jitter_p95_ms = round(float(np.percentile(err_ms, 95)), 2)
-            jitter_iqr_ms = round(float(np.percentile(err_ms, 75) - np.percentile(err_ms, 25)), 2)
+            # Detectar si el stream llega por bloques (chunks LSL: ej. 8 muestras @ 256 Hz o 4 @ 32 Hz)
+            # donde los intervalos intra-bloque son < 0.45 * expected_dt y entre bloques ≈ k * expected_dt.
+            is_intra = dt < (expected_dt * 0.45)
+            is_chunked = (float(np.mean(is_intra)) >= 0.35)
 
-            gaps = pos_dt[pos_dt > expected_dt * 1.5]
-            gap_count = int(len(gaps))
-            if gap_count:
-                max_gap_ms = round(float(np.max(gaps) * 1000.0), 1)
-                dropped_est = int(np.sum(np.maximum(1, np.round(gaps / expected_dt) - 1)))
+            if is_chunked:
+                # Agrupar muestras por bloque para medir el intervalo real entre llegadas de chunks
+                boundary_idx = np.flatnonzero(~is_intra)
+                if len(boundary_idx) >= 2:
+                    chunk_dts = dt[boundary_idx]
+                    chunk_sizes = np.diff(np.concatenate(([-1], boundary_idx)))
+                    expected_chunk_dts = chunk_sizes * expected_dt
+                    err_ms = np.abs(chunk_dts - expected_chunk_dts) * 1000.0
+                    jitter_p95_ms = round(float(np.percentile(err_ms, 95)), 2)
+                    jitter_iqr_ms = round(float(np.percentile(err_ms, 75) - np.percentile(err_ms, 25)), 2)
+
+                    # Hueco real solo si el intervalo excede claramente lo esperado para el bloque + margen
+                    gap_thresh = np.maximum(expected_chunk_dts * 1.85, expected_chunk_dts + 0.05)
+                    gap_mask = chunk_dts > gap_thresh
+                    gap_count = int(np.sum(gap_mask))
+                    if gap_count:
+                        gap_excess = chunk_dts[gap_mask] - expected_chunk_dts[gap_mask]
+                        max_gap_ms = round(float(np.max(chunk_dts[gap_mask]) * 1000.0), 1)
+                        dropped_est = int(np.sum(np.maximum(1, np.round(gap_excess / expected_dt))))
+                elif len(pos_dt) >= 2:
+                    err_ms = np.abs(pos_dt - expected_dt) * 1000.0
+                    jitter_p95_ms = round(float(np.percentile(err_ms, 95)), 2)
+                    jitter_iqr_ms = round(float(np.percentile(err_ms, 75) - np.percentile(err_ms, 25)), 2)
+            elif len(pos_dt) >= 2:
+                err_ms = np.abs(pos_dt - expected_dt) * 1000.0
+                jitter_p95_ms = round(float(np.percentile(err_ms, 95)), 2)
+                jitter_iqr_ms = round(float(np.percentile(err_ms, 75) - np.percentile(err_ms, 25)), 2)
+
+                gaps = pos_dt[pos_dt > expected_dt * 1.5]
+                gap_count = int(len(gaps))
+                if gap_count:
+                    max_gap_ms = round(float(np.max(gaps) * 1000.0), 1)
+                    dropped_est = int(np.sum(np.maximum(1, np.round(gaps / expected_dt) - 1)))
 
             loss_pct = (100.0 * dropped_est / max(1, n + dropped_est)) if dropped_est else 0.0
             if loss_pct > 5.0 or non_mono > 0:
                 status = "bad"
                 warnings.append(f"Stream '{info['name']}': pérdida estimada {loss_pct:.1f}% ({dropped_est} muestras) o timestamps no monótonos ({non_mono}).")
-            elif loss_pct > 0.5 or jitter_p95_ms > max(20.0, expected_dt * 500.0):
+            elif loss_pct > 0.5 or jitter_p95_ms > max(35.0, expected_dt * 500.0):
                 status = "warn"
                 warnings.append(f"Stream '{info['name']}': {gap_count} hueco(s) detectado(s) (máx. {max_gap_ms} ms) o jitter P95={jitter_p95_ms} ms.")
         elif n == 0:

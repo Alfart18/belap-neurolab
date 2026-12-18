@@ -108,7 +108,11 @@
         const bSync = document.createElement('button');
         bSync.type = 'button'; bSync.className = 'btn-sm'; bSync.textContent = 'Sync';
         bSync.style.marginLeft = '4px';
-        bSync.onclick = () => { switchView('recorder'); window.Studio.auditarSyncGrabacion?.(s.xdf_file); };
+        bSync.onclick = () => {
+          switchView('recorder');
+          window.Studio.switchStep3Tab?.('live');
+          window.Studio.auditarSyncGrabacion?.(s.xdf_file);
+        };
 
         tdAct.append(bEeg, bRing, bSync);
       } else {

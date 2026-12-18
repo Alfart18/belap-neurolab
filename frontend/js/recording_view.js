@@ -182,49 +182,83 @@
     }
   }
 
-  function mostrarAuditoriaSync(aud) {
-    const box = $('syncAuditBox');
-    if (!box || !aud) return;
-    box.hidden = false;
-    $('syncAuditFileLbl').textContent = `${aud.file_name} · ${aud.duration_s} s · Solapamiento multimodal: ${aud.overlap_pct}%`;
-    const badge = $('syncAuditOverallBadge');
+  function renderSyncAuditHtml(aud) {
     const stMap = { ok: ['Sincronización OK', 'badge ok'], warn: ['Revisar jitter/huecos', 'badge warn'], bad: ['Pérdida de muestras', 'badge bad'] };
     const [lbl, cls] = stMap[aud.overall_status] || ['Auditado', 'badge'];
-    badge.textContent = lbl;
-    badge.className = cls;
-
-    const warnEl = $('syncAuditWarnings');
-    warnEl.innerHTML = (aud.warnings && aud.warnings.length)
-      ? `<div class="status-bar err" style="margin:0">${aud.warnings.map(escapeHtml).join('<br>')}</div>`
-      : '<div class="status-bar" style="margin:0">Integridad temporal verificada sin huecos críticos ni desfase de relojes.</div>';
-
+    const warnHtml = (aud.warnings && aud.warnings.length)
+      ? `<div class="status-bar err" style="margin:0 0 10px">${aud.warnings.map(escapeHtml).join('<br>')}</div>`
+      : '<div class="status-bar" style="margin:0 0 10px">Integridad temporal verificada sin huecos críticos ni desfase de relojes.</div>';
     const rows = (aud.streams || []).map(s => `
       <tr>
         <td><strong>${escapeHtml(s.name)}</strong></td>
         <td>${escapeHtml(s.type)}</td>
         <td class="mono">${s.nominal_srate_hz ?? s.nominal_srate ?? 0} Hz</td>
         <td class="mono">${s.effective_srate_hz ?? s.effective_srate ?? 0} Hz</td>
-        <td class="mono">${s.samples.toLocaleString()}</td>
+        <td class="mono">${Number(s.samples || 0).toLocaleString()}</td>
         <td class="mono">${s.gap_count} (${s.dropped_samples_est} est.)</td>
         <td class="mono">${s.jitter_p95_ms} ms</td>
         <td><span class="badge ${s.status === 'ok' ? 'ok' : (s.status === 'warn' ? 'warn' : 'bad')}">${escapeHtml(s.status)}</span></td>
       </tr>
     `).join('');
-    $('syncAuditTableWrap').innerHTML = `
+    const tableHtml = `
       <table class="data-tbl">
         <thead><tr><th>Stream</th><th>Tipo</th><th>Nominal</th><th>Efectiva</th><th>Muestras</th><th>Huecos</th><th>Jitter P95</th><th>Estado</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     `;
+    return { lbl, cls, warnHtml, tableHtml, subtitle: `${aud.file_name} · ${aud.duration_s} s · Solapamiento multimodal: ${aud.overlap_pct}%` };
+  }
+
+  function mostrarAuditoriaSync(aud) {
+    if (!aud) return;
+    const built = renderSyncAuditHtml(aud);
+
+    // Mostrar en el panel de 03 Grabación
+    const box = $('syncAuditBox');
+    if (box) {
+      box.hidden = false;
+      $('syncAuditFileLbl').textContent = built.subtitle;
+      const badge = $('syncAuditOverallBadge');
+      badge.textContent = built.lbl;
+      badge.className = built.cls;
+      $('syncAuditWarnings').innerHTML = built.warnHtml;
+      $('syncAuditTableWrap').innerHTML = built.tableHtml;
+    }
+
+    // Mostrar también en el panel inline de 04 Gestor de Grabaciones si existe
+    const mgrBox = $('managerSyncAuditBox');
+    if (mgrBox) {
+      mgrBox.hidden = false;
+      $('mgrSyncAuditFileLbl').textContent = built.subtitle;
+      const mbadge = $('mgrSyncAuditOverallBadge');
+      mbadge.textContent = built.lbl;
+      mbadge.className = built.cls;
+      $('mgrSyncAuditWarnings').innerHTML = built.warnHtml;
+      $('mgrSyncAuditTableWrap').innerHTML = built.tableHtml;
+    }
   }
   $('closeSyncAuditBtn').onclick = () => { $('syncAuditBox').hidden = true; };
+  if ($('closeMgrSyncAuditBtn')) {
+    $('closeMgrSyncAuditBtn').onclick = () => { $('managerSyncAuditBox').hidden = true; };
+  }
+
+  function setManagerStatus(msg, isErr = false) {
+    setRecStatus(msg, isErr);
+    const el = $('managerStatusBar');
+    if (!el) return;
+    el.hidden = !msg;
+    el.textContent = msg;
+    el.classList.toggle('err', isErr);
+  }
 
   async function auditarGrabacion(fileName) {
     try {
-      const res = await (await api('api/lsl/sync-audit', 'POST', JSON.stringify({ file_name: fileName }))).json();
+      setManagerStatus(`Ejecutando auditoría de sincronización en ${fileName}...`);
+      const res = await (await api('api/sync/audit', 'POST', JSON.stringify({ file_name: fileName }))).json();
       mostrarAuditoriaSync(res);
+      setManagerStatus(`Auditoría completada para ${res.file_name} (${res.overall_status.toUpperCase()} · Solapamiento ${res.overlap_pct}%).`, res.overall_status === 'bad');
     } catch (err) {
-      setRecStatus('Error auditando XDF: ' + err.message, true);
+      setManagerStatus('Error auditando XDF: ' + err.message, true);
     }
   }
 

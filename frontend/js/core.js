@@ -24,6 +24,7 @@ const AppState = {
   videoUrl: null,
   dirty: false,
   currentView: 'devices',
+  step3Tab: 'live',
   analysisTab: 'manager',
 };
 window.Studio.state = AppState;
@@ -73,6 +74,29 @@ window.Studio.api = api;
 })();
 
 // ==================== GESTIÓN DE TEMA CLARO / OSCURO (CLARO POR DEFECTO) ====================
+function getPlotlyTheme() {
+  const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
+  return {
+    isDark,
+    gridcolor: isDark ? '#253244' : '#e2e8f0',
+    zerolinecolor: isDark ? '#475569' : '#94a3b8',
+    textcolor: isDark ? '#E2E8F0' : '#0f172a',
+    mutedcolor: isDark ? '#94A3B8' : '#64748b',
+    annotBg: isDark ? 'rgba(20, 27, 36, 0.90)' : 'rgba(255, 255, 255, 0.88)',
+    base: {
+      template: isDark ? 'plotly_dark' : 'plotly_white',
+      paper_bgcolor: isDark ? '#141B24' : '#ffffff',
+      plot_bgcolor: isDark ? '#0F151E' : '#fafbfc',
+      font: {
+        family: '"Segoe UI", system-ui, sans-serif',
+        color: isDark ? '#E2E8F0' : '#0f172a',
+        size: 12,
+      },
+    },
+  };
+}
+window.Studio.getPlotlyTheme = getPlotlyTheme;
+
 function applyTheme(theme, persist = false) {
   const th = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', th);
@@ -83,6 +107,7 @@ function applyTheme(theme, persist = false) {
   if ($('themeIconSun')) $('themeIconSun').hidden = (th !== 'dark');
   const sel = $('cfgThemeSel');
   if (sel) sel.value = th;
+  window.dispatchEvent(new CustomEvent('belap:themechange', { detail: { theme: th } }));
   if (persist) {
     api('api/hal/config', 'POST', JSON.stringify({ theme: th })).catch(() => {});
   }
@@ -112,6 +137,11 @@ if ($('themeToggleBtn')) {
 
 // ==================== NAVEGACIÓN CLÍNICA DE ESCRITORIO ====================
 const TOP_VIEWS = ['devices', 'checking', 'recorder', 'analysis', 'settings', 'simulator'];
+const STEP3_SUBVIEWS = {
+  live: 'subview-rec-live',
+  experiments: 'view-experiments',
+};
+
 const ANALYSIS_SUBVIEWS = {
   manager: 'subview-manager',
   eeg: 'view-eeg',
@@ -120,9 +150,26 @@ const ANALYSIS_SUBVIEWS = {
   capture: 'view-capture',
   studio: 'view-studio',
   batch: 'view-batch',
-  experiments: 'view-experiments',
   studies: 'view-studies',
 };
+
+function switchStep3Tab(tabName) {
+  if (!STEP3_SUBVIEWS[tabName]) tabName = 'live';
+  AppState.step3Tab = tabName;
+
+  Object.entries(STEP3_SUBVIEWS).forEach(([key, domId]) => {
+    const el = $(domId);
+    if (el) el.hidden = (key !== tabName);
+  });
+
+  document.querySelectorAll('#step3Subtabs button[data-s3tab]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.s3tab === tabName);
+  });
+
+  if (tabName === 'live' && window.Studio.onEnterRecorder) window.Studio.onEnterRecorder();
+  if (tabName === 'experiments' && window.Studio.onEnterExperiments) window.Studio.onEnterExperiments();
+}
+window.Studio.switchStep3Tab = switchStep3Tab;
 
 function switchAnalysisTab(tabName) {
   if (!ANALYSIS_SUBVIEWS[tabName]) tabName = 'manager';
@@ -142,12 +189,16 @@ function switchAnalysisTab(tabName) {
   if (tabName === 'ring' && window.Studio.onEnterRing) window.Studio.onEnterRing();
   if (tabName === 'capture' && window.Studio.onEnterCapture) window.Studio.onEnterCapture();
   if (tabName === 'studio' && window.Studio.onEnterStudio) window.Studio.onEnterStudio();
-  if (tabName === 'experiments' && window.Studio.onEnterExperiments) window.Studio.onEnterExperiments();
   if (tabName === 'studies' && window.Studio.onEnterStudies) window.Studio.onEnterStudies();
 }
 window.Studio.switchAnalysisTab = switchAnalysisTab;
 
 function switchView(viewName) {
+  if (viewName === 'experiments') {
+    switchView('recorder');
+    switchStep3Tab('experiments');
+    return;
+  }
   if (ANALYSIS_SUBVIEWS[viewName]) {
     switchView('analysis');
     switchAnalysisTab(viewName);
@@ -167,7 +218,7 @@ function switchView(viewName) {
 
   if (viewName === 'devices' && window.Studio.onEnterDevices) window.Studio.onEnterDevices();
   if (viewName === 'checking' && window.Studio.onEnterChecking) window.Studio.onEnterChecking();
-  if (viewName === 'recorder' && window.Studio.onEnterRecorder) window.Studio.onEnterRecorder();
+  if (viewName === 'recorder') switchStep3Tab(AppState.step3Tab || 'live');
   if (viewName === 'analysis') switchAnalysisTab(AppState.analysisTab || 'manager');
   if (viewName === 'settings' && window.Studio.onEnterSettings) window.Studio.onEnterSettings();
   if (viewName === 'simulator' && window.Studio.onEnterSimulator) window.Studio.onEnterSimulator();
@@ -176,6 +227,10 @@ window.Studio.switchView = switchView;
 
 document.querySelectorAll('#topNavPills .nav-pill[data-view]').forEach(btn => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+document.querySelectorAll('#step3Subtabs button[data-s3tab]').forEach(btn => {
+  btn.addEventListener('click', () => switchStep3Tab(btn.dataset.s3tab));
 });
 
 document.querySelectorAll('#analysisSubtabs button[data-atab]').forEach(btn => {

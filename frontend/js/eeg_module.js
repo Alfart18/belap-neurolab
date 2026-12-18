@@ -4,7 +4,7 @@
    con gráficos clínicos claros (plotly_white)
    ========================================================================== */
 (() => {
-  const { $, api, escapeHtml, switchView } = window.Studio;
+  const { $, api, escapeHtml, switchView, getPlotlyTheme } = window.Studio;
 
   let currentSource = null; // 'upload' | 'recording'
   let currentFileName = null;
@@ -12,12 +12,6 @@
   let lastTimeline = null;
   let activeTab = 'psd';
 
-  const PLOT_LAYOUT_BASE = {
-    template: 'plotly_white',
-    paper_bgcolor: '#ffffff',
-    plot_bgcolor: '#fafbfc',
-    font: { family: '"Segoe UI", system-ui, sans-serif', color: '#0f172a', size: 12 },
-  };
   const PLOT_CFG = { responsive: true, displaylogo: false };
   const ERP_COLORS = ['#0077b6', '#dc2626', '#15803d', '#d97706', '#7c3aed', '#0891b2'];
 
@@ -187,6 +181,13 @@
     (res.meta.channels || []).forEach((ch, idx) => {
       sel.add(new Option(ch, String(idx)));
     });
+    const regSel = $('spectroRegionSel');
+    if (regSel && res.advanced?.spectrogram?.regions) {
+      regSel.replaceChildren();
+      res.advanced.spectrogram.regions.forEach(r => {
+        regSel.add(new Option(r === 'Global' ? 'Global (todos los canales buenos)' : `Lóbulo ${r}`, r));
+      });
+    }
   }
 
   function renderTablasEeg(res) {
@@ -240,9 +241,10 @@
     $('eegEventsTableWrap').innerHTML = renderTableHtml(colsEv, res.eventos || []);
   }
 
-  // ==================== GRÁFICOS PLOTLY CLÍNICOS (LIGHT THEME) ====================
+  // ==================== GRÁFICOS PLOTLY CLÍNICOS (THEME-AWARE) ====================
   function renderPsdChart() {
     if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const psd = lastResult.psd;
     const chNames = lastResult.meta.channels || [];
     const mode = $('psdModeSel').value;
@@ -259,14 +261,14 @@
       perCh.forEach((arr, i) => {
         traces.push({
           x: freqs, y: arr, mode: 'lines', name: chNames[i] || `Ch${i + 1}`,
-          line: { color: 'rgba(100, 116, 139, 0.30)', width: 1 },
+          line: { color: thPlot.isDark ? 'rgba(148, 163, 184, 0.30)' : 'rgba(100, 116, 139, 0.30)', width: 1 },
           hovertemplate: `<b>${chNames[i] || `Ch${i + 1}`}</b><br>%{x:.2f} Hz: %{y:.3f}<extra></extra>`,
           showlegend: false,
         });
       });
       traces.push({
         x: freqs, y: meanArr, mode: 'lines', name: `Promedio (${chNames.length} ch)`,
-        line: { color: '#0077b6', width: 2.6 },
+        line: { color: thPlot.isDark ? '#38bdf8' : '#0077b6', width: 2.6 },
         hovertemplate: '<b>Promedio</b><br>%{x:.2f} Hz: %{y:.3f}<extra></extra>',
       });
     } else {
@@ -274,8 +276,8 @@
       const name = chNames[idx] || `Ch${idx + 1}`;
       traces.push({
         x: freqs, y: perCh[idx] || [], mode: 'lines', name,
-        line: { color: '#0077b6', width: 2.4 },
-        fill: 'tozeroy', fillcolor: 'rgba(0, 119, 182, 0.08)',
+        line: { color: thPlot.isDark ? '#38bdf8' : '#0077b6', width: 2.4 },
+        fill: 'tozeroy', fillcolor: thPlot.isDark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(0, 119, 182, 0.08)',
       });
       traces.push({
         x: freqs, y: meanArr, mode: 'lines', name: 'Promedio global',
@@ -284,28 +286,26 @@
     }
 
     const shapes = [
-      { type: 'rect', xref: 'x', yref: 'paper', x0: 0.5, x1: 4, y0: 0, y1: 1, fillcolor: 'rgba(148,163,184,0.06)', line: { width: 0 } },
-      { type: 'rect', xref: 'x', yref: 'paper', x0: 4, x1: 8, y0: 0, y1: 1, fillcolor: 'rgba(2,132,199,0.05)', line: { width: 0 } },
-      { type: 'rect', xref: 'x', yref: 'paper', x0: 8, x1: 13, y0: 0, y1: 1, fillcolor: 'rgba(21,128,61,0.06)', line: { width: 0 } },
-      { type: 'rect', xref: 'x', yref: 'paper', x0: 13, x1: 30, y0: 0, y1: 1, fillcolor: 'rgba(217,119,6,0.04)', line: { width: 0 } },
+      { type: 'rect', xref: 'x', yref: 'paper', x0: 0.5, x1: 4, y0: 0, y1: 1, fillcolor: 'rgba(148,163,184,0.07)', line: { width: 0 } },
+      { type: 'rect', xref: 'x', yref: 'paper', x0: 4, x1: 8, y0: 0, y1: 1, fillcolor: 'rgba(2,132,199,0.06)', line: { width: 0 } },
+      { type: 'rect', xref: 'x', yref: 'paper', x0: 8, x1: 13, y0: 0, y1: 1, fillcolor: 'rgba(21,128,61,0.07)', line: { width: 0 } },
+      { type: 'rect', xref: 'x', yref: 'paper', x0: 13, x1: 30, y0: 0, y1: 1, fillcolor: 'rgba(217,119,6,0.05)', line: { width: 0 } },
     ];
     const annotations = [
-      { x: 2.2, y: 1.04, xref: 'x', yref: 'paper', text: 'Delta', showarrow: false, font: { size: 11, color: '#64748b' } },
+      { x: 2.2, y: 1.04, xref: 'x', yref: 'paper', text: 'Delta', showarrow: false, font: { size: 11, color: thPlot.mutedcolor } },
       { x: 6.0, y: 1.04, xref: 'x', yref: 'paper', text: 'Theta', showarrow: false, font: { size: 11, color: '#0284c7' } },
-      { x: 10.5, y: 1.04, xref: 'x', yref: 'paper', text: 'Alpha', showarrow: false, font: { size: 11, color: '#15803d' } },
-      { x: 21.5, y: 1.04, xref: 'x', yref: 'paper', text: 'Beta', showarrow: false, font: { size: 11, color: '#b45309' } },
+      { x: 10.5, y: 1.04, xref: 'x', yref: 'paper', text: 'Alpha', showarrow: false, font: { size: 11, color: '#16a34a' } },
+      { x: 21.5, y: 1.04, xref: 'x', yref: 'paper', text: 'Beta', showarrow: false, font: { size: 11, color: '#d97706' } },
     ];
 
     Plotly.newPlot('eegPsdPlot', traces, {
-      ...PLOT_LAYOUT_BASE,
+      ...thPlot.base,
       height: 390,
-      margin: { t: 36, b: 48, l: 64, r: 22 },
-      xaxis: { title: 'Frecuencia (Hz)', range: [0.5, Math.min(30, freqs[freqs.length - 1] || 30)], gridcolor: '#e2e8f0' },
-      yaxis: {
-        title: isAbs ? 'Densidad espectral (µV²/Hz · log)' : 'Potencia relativa (%)',
-        type: isAbs ? 'log' : 'linear',
-        gridcolor: '#e2e8f0',
-      },
+      margin: { t: 36, b: 48, l: 66, r: 22 },
+      xaxis: { title: 'Frecuencia (Hz)', range: [0.5, Math.min(30, freqs[freqs.length - 1] || 30)], gridcolor: thPlot.gridcolor },
+      yaxis: isAbs
+        ? { title: 'Densidad espectral (µV²/Hz · log)', type: 'log', dtick: 1, exponentformat: 'power', showexponent: 'all', gridcolor: thPlot.gridcolor }
+        : { title: 'Potencia relativa (%)', type: 'linear', gridcolor: thPlot.gridcolor },
       legend: { orientation: 'h', y: -0.18 },
       shapes,
       annotations,
@@ -314,8 +314,246 @@
   $('psdModeSel').onchange = renderPsdChart;
   $('psdChSel').onchange = renderPsdChart;
 
+  // ==================== NUEVAS VISUALIZACIONES CEREBRALES AVANZADAS ====================
+  function renderTopomapAndLobes() {
+    if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
+    const adv = lastResult.advanced || {};
+    const topo = adv.topomap || {};
+    const metric = $('topoBandSel')?.value || 'Alpha';
+    const grid = topo.grids?.[metric];
+    const elecs = topo.electrodes || [];
+
+    if (grid && grid.length && elecs.length >= 3) {
+      const unitLbl = metric === 'Engagement' ? 'β/(α+θ)' : '%';
+      const headLineColor = thPlot.isDark ? '#CBD5E1' : '#334155';
+      const shapes = [
+        // Contorno cabeza
+        { type: 'circle', xref: 'x', yref: 'y', x0: -1.0, y0: -1.0, x1: 1.0, y1: 1.0, line: { color: headLineColor, width: 2.2 } },
+        // Nariz (triángulo superior)
+        { type: 'path', xref: 'x', yref: 'y', path: 'M -0.11 0.99 L 0 1.13 L 0.11 0.99', line: { color: headLineColor, width: 2.2 } },
+        // Oreja izquierda y derecha
+        { type: 'path', xref: 'x', yref: 'y', path: 'M -1.0 0.14 Q -1.12 0 -1.0 -0.14', line: { color: headLineColor, width: 2 } },
+        { type: 'path', xref: 'x', yref: 'y', path: 'M 1.0 0.14 Q 1.12 0 1.0 -0.14', line: { color: headLineColor, width: 2 } },
+      ];
+      Plotly.newPlot('eegTopomapPlot', [
+        {
+          type: 'contour',
+          x: topo.gx, y: topo.gy, z: grid,
+          colorscale: 'Jet',
+          contours: { coloring: 'heatmap', showlines: true, ncontours: 12 },
+          line: { width: 0.6, color: 'rgba(15,23,42,0.25)' },
+          colorbar: { title: `${metric} (${unitLbl})`, thickness: 14, len: 0.85 },
+          hoverinfo: 'skip',
+        },
+        {
+          type: 'scatter', mode: 'markers+text',
+          x: elecs.map(e => e.x), y: elecs.map(e => e.y),
+          text: elecs.map(e => e.label),
+          textposition: 'top center',
+          textfont: { size: 10.5, color: '#ffffff', family: '"Segoe UI", sans-serif' },
+          marker: {
+            size: 8,
+            color: elecs.map(e => e.status === 'OK' ? '#0f172a' : '#ef4444'),
+            line: { color: '#ffffff', width: 1.8 },
+          },
+          customdata: elecs.map(e => [e[metric], e.status]),
+          hovertemplate: `<b>%{text}</b><br>${metric}: %{customdata[0]} ${unitLbl}<br>Estado: %{customdata[1]}<extra></extra>`,
+          showlegend: false,
+        },
+      ], {
+        ...thPlot.base,
+        height: 395,
+        margin: { t: 18, b: 18, l: 18, r: 58 },
+        xaxis: { range: [-1.22, 1.22], visible: false, scaleanchor: 'y', scaleratio: 1 },
+        yaxis: { range: [-1.18, 1.22], visible: false },
+        shapes,
+      }, PLOT_CFG);
+    } else {
+      $('eegTopomapPlot').innerHTML = '<div class="empty-state">Se requieren al menos 3 electrodos con coordenadas 10-10 estándar para interpolar el mapa topográfico 2D.</div>';
+    }
+
+    // Radar Espectral por Lóbulos
+    const lobes = adv.lobe_profile || [];
+    if (lobes.length) {
+      const thetaCats = ['Delta<br>0.5–4 Hz', 'Theta<br>4–8 Hz', 'Alpha<br>8–13 Hz', 'Beta<br>13–30 Hz', 'Delta<br>0.5–4 Hz'];
+      const lobeColors = ['#0f52ba', '#15803d', '#d97706', '#7c3aed', '#0891b2'];
+      const radarTraces = lobes.map((lb, idx) => {
+        const vals = [lb.Delta, lb.Theta, lb.Alpha, lb.Beta, lb.Delta];
+        return {
+          type: 'scatterpolar',
+          r: vals,
+          theta: thetaCats,
+          fill: 'toself',
+          name: `${lb.lobe} (${lb.channels.length} ch)`,
+          line: { color: lobeColors[idx % lobeColors.length], width: 2 },
+          opacity: 0.72,
+        };
+      });
+      Plotly.newPlot('eegLobeRadarPlot', radarTraces, {
+        ...thPlot.base,
+        height: 395,
+        margin: { t: 38, b: 52, l: 64, r: 64 },
+        polar: {
+          bgcolor: thPlot.base.plot_bgcolor,
+          radialaxis: { visible: true, gridcolor: thPlot.gridcolor, ticksuffix: '%' },
+          angularaxis: { gridcolor: thPlot.gridcolor },
+        },
+        legend: { orientation: 'h', y: -0.15 },
+      }, PLOT_CFG);
+    } else {
+      $('eegLobeRadarPlot').innerHTML = '<div class="empty-state">Sin datos suficientes por lóbulos cerebrales.</div>';
+    }
+
+    // Barras Apiladas 100% por Electrodo
+    const bandas = lastResult.psd?.bandas || [];
+    if (bandas.length) {
+      const chs = bandas.map(b => b.Canal);
+      Plotly.newPlot('eegChannelBandsBarPlot', [
+        { type: 'bar', name: 'Delta (0.5–4 Hz)', x: chs, y: bandas.map(b => b.Delta_rel_pct), marker: { color: '#64748b' } },
+        { type: 'bar', name: 'Theta (4–8 Hz)', x: chs, y: bandas.map(b => b.Theta_rel_pct), marker: { color: '#0284c7' } },
+        { type: 'bar', name: 'Alpha (8–13 Hz)', x: chs, y: bandas.map(b => b.Alpha_rel_pct), marker: { color: '#16a34a' } },
+        { type: 'bar', name: 'Beta (13–30 Hz)', x: chs, y: bandas.map(b => b.Beta_rel_pct), marker: { color: '#d97706' } },
+      ], {
+        ...thPlot.base,
+        barmode: 'stack',
+        height: 310,
+        margin: { t: 22, b: 50, l: 54, r: 18 },
+        xaxis: { title: 'Electrodo (10-10)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Composición espectral (%)', range: [0, 100], gridcolor: thPlot.gridcolor },
+        legend: { orientation: 'h', y: 1.14 },
+      }, PLOT_CFG);
+    }
+  }
+  if ($('topoBandSel')) $('topoBandSel').onchange = renderTopomapAndLobes;
+
+  function renderSpectrogramAndEvolution() {
+    if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
+    const adv = lastResult.advanced || {};
+    const spec = adv.spectrogram || {};
+    const reg = $('spectroRegionSel')?.value || 'Global';
+    const zMat = spec.z_db?.[reg] || spec.z_db?.Global || [];
+    const times = spec.times_s || [];
+    const freqs = spec.freqs_hz || [];
+
+    if (times.length && freqs.length && zMat.length) {
+      const shapes = [
+        { type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 4, y1: 4, line: { color: 'rgba(255,255,255,0.65)', dash: 'dot', width: 1.1 } },
+        { type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 8, y1: 8, line: { color: 'rgba(255,255,255,0.65)', dash: 'dot', width: 1.1 } },
+        { type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 13, y1: 13, line: { color: 'rgba(255,255,255,0.65)', dash: 'dot', width: 1.1 } },
+      ];
+      const annotations = [
+        { xref: 'paper', yref: 'y', x: 0.99, y: 2.2, xanchor: 'right', text: 'Delta', showarrow: false, font: { size: 10, color: '#ffffff' }, bgcolor: 'rgba(15,23,42,0.55)' },
+        { xref: 'paper', yref: 'y', x: 0.99, y: 6.0, xanchor: 'right', text: 'Theta', showarrow: false, font: { size: 10, color: '#ffffff' }, bgcolor: 'rgba(15,23,42,0.55)' },
+        { xref: 'paper', yref: 'y', x: 0.99, y: 10.5, xanchor: 'right', text: 'Alpha', showarrow: false, font: { size: 10, color: '#ffffff' }, bgcolor: 'rgba(15,23,42,0.55)' },
+        { xref: 'paper', yref: 'y', x: 0.99, y: 21.0, xanchor: 'right', text: 'Beta', showarrow: false, font: { size: 10, color: '#ffffff' }, bgcolor: 'rgba(15,23,42,0.55)' },
+      ];
+      // Superponer hasta 12 marcadores de eventos relevantes
+      (lastResult.eventos || []).slice(0, 12).forEach((ev, idx) => {
+        if (ev.onset_s >= times[0] && ev.onset_s <= times[times.length - 1]) {
+          shapes.push({
+            type: 'line', xref: 'x', yref: 'paper',
+            x0: ev.onset_s, x1: ev.onset_s, y0: 0, y1: 1,
+            line: { color: '#f87171', dash: 'dash', width: 1.2 },
+          });
+          annotations.push({
+            x: ev.onset_s, y: 1.03 - (idx % 2) * 0.04, xref: 'x', yref: 'paper',
+            text: String(ev.label).slice(0, 16),
+            showarrow: false, font: { size: 9.5, color: thPlot.isDark ? '#fca5a5' : '#b91c1c' },
+          });
+        }
+      });
+
+      Plotly.newPlot('eegSpectroPlot', [{
+        type: 'heatmap',
+        x: times, y: freqs, z: zMat,
+        colorscale: 'Viridis',
+        colorbar: { title: 'dB (µV²/Hz)', thickness: 14 },
+        hovertemplate: 't = %{x:.2f} s<br>f = %{y:.1f} Hz<br>Potencia = <b>%{z:.1f} dB</b><extra></extra>',
+      }], {
+        ...thPlot.base,
+        height: 400,
+        margin: { t: 56, b: 48, l: 60, r: 22 },
+        xaxis: { title: 'Tiempo de sesión (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Frecuencia (Hz)', range: [0.5, 30], gridcolor: thPlot.gridcolor },
+        shapes,
+        annotations,
+      }, PLOT_CFG);
+    } else {
+      $('eegSpectroPlot').innerHTML = '<div class="empty-state">Grabación demasiado corta para generar el espectrograma tiempo-frecuencia (mínimo 2 s).</div>';
+    }
+
+    // Evolución de bandas (%)
+    const evo = adv.band_evolution || {};
+    const evoT = evo.times_s || [];
+    const ser = evo.series || {};
+    if (evoT.length) {
+      const mode = $('bandEvoModeSel')?.value || 'stacked';
+      const isStack = mode === 'stacked';
+      const defs = [
+        { k: 'Delta', c: '#64748b' },
+        { k: 'Theta', c: '#0284c7' },
+        { k: 'Alpha', c: '#16a34a' },
+        { k: 'Beta', c: '#d97706' },
+      ];
+      const traces = defs.map(d => ({
+        x: evoT,
+        y: ser[d.k] || [],
+        mode: 'lines',
+        name: d.k,
+        line: { color: d.c, width: isStack ? 1.2 : 2.1 },
+        stackgroup: isStack ? 'one' : undefined,
+      }));
+      Plotly.newPlot('eegBandEvoPlot', traces, {
+        ...thPlot.base,
+        height: 315,
+        margin: { t: 24, b: 46, l: 58, r: 18 },
+        xaxis: { title: 'Tiempo de sesión (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Potencia relativa (%)', range: isStack ? [0, 100] : undefined, gridcolor: thPlot.gridcolor },
+        legend: { orientation: 'h', y: 1.14 },
+      }, PLOT_CFG);
+    }
+  }
+  if ($('spectroRegionSel')) $('spectroRegionSel').onchange = renderSpectrogramAndEvolution;
+  if ($('bandEvoModeSel')) $('bandEvoModeSel').onchange = renderSpectrogramAndEvolution;
+
+  function renderConnectivityMatrix() {
+    if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
+    const conn = lastResult.advanced?.connectivity || {};
+    const chs = conn.channels || [];
+    const band = $('connBandSel')?.value || 'global';
+    const z = conn[band] || [];
+    if (!chs.length || !z.length) {
+      $('eegConnectPlot').innerHTML = '<div class="empty-state">Se requieren al menos 2 canales EEG para calcular la matriz de conectividad funcional.</div>';
+      return;
+    }
+    const showText = chs.length <= 16;
+    Plotly.newPlot('eegConnectPlot', [{
+      type: 'heatmap',
+      x: chs, y: chs, z,
+      zmin: -1, zmax: 1,
+      colorscale: 'RdBu',
+      reversescale: true,
+      text: showText ? z.map(row => row.map(v => v.toFixed(2))) : undefined,
+      texttemplate: showText ? '%{text}' : undefined,
+      textfont: { size: 10 },
+      colorbar: { title: 'Correlación r', thickness: 14 },
+      hovertemplate: '<b>%{y} ↔ %{x}</b><br>r = <b>%{z:.3f}</b><extra></extra>',
+    }], {
+      ...thPlot.base,
+      height: Math.max(460, chs.length * 24 + 120),
+      margin: { t: 22, b: 70, l: 70, r: 24 },
+      xaxis: { tickangle: -45, gridcolor: thPlot.gridcolor },
+      yaxis: { autorange: 'reversed', gridcolor: thPlot.gridcolor },
+    }, PLOT_CFG);
+  }
+  if ($('connBandSel')) $('connBandSel').onchange = renderConnectivityMatrix;
+
   function renderErpCharts() {
     if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const erp = lastResult.erp || {};
     const times = erp.times_ms || [];
     const conds = erp.conditions || [];
@@ -341,29 +579,29 @@
     }));
 
     const mkLayout = (winStart, winEnd, fillClr) => ({
-      ...PLOT_LAYOUT_BASE,
+      ...thPlot.base,
       height: 330,
       margin: { t: 20, b: 46, l: 56, r: 18 },
-      xaxis: { title: 'Tiempo respecto al estímulo (ms)', gridcolor: '#e2e8f0', zeroline: true, zerolinecolor: '#475569' },
-      yaxis: { title: 'Amplitud (µV)', gridcolor: '#e2e8f0', zeroline: true, zerolinecolor: '#cbd5e1' },
+      xaxis: { title: 'Tiempo respecto al estímulo (ms)', gridcolor: thPlot.gridcolor, zeroline: true, zerolinecolor: thPlot.zerolinecolor },
+      yaxis: { title: 'Amplitud (µV)', gridcolor: thPlot.gridcolor, zeroline: true, zerolinecolor: thPlot.zerolinecolor },
       legend: { orientation: 'h', y: -0.22 },
       shapes: [
         { type: 'rect', xref: 'x', yref: 'paper', x0: winStart, x1: winEnd, y0: 0, y1: 1, fillcolor: fillClr, line: { width: 0 } },
-        { type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: '#334155', dash: 'dash', width: 1.2 } },
+        { type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: thPlot.zerolinecolor, dash: 'dash', width: 1.2 } },
       ],
     });
 
-    Plotly.newPlot('eegErpN2Plot', tracesN2, mkLayout(200, 350, 'rgba(220, 38, 38, 0.08)'), PLOT_CFG);
-    Plotly.newPlot('eegErpP3Plot', tracesP3, mkLayout(300, 600, 'rgba(0, 119, 182, 0.08)'), PLOT_CFG);
+    Plotly.newPlot('eegErpN2Plot', tracesN2, mkLayout(200, 350, 'rgba(220, 38, 38, 0.10)'), PLOT_CFG);
+    Plotly.newPlot('eegErpP3Plot', tracesP3, mkLayout(300, 600, 'rgba(0, 119, 182, 0.10)'), PLOT_CFG);
   }
 
   function renderSignalChart() {
     if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const sp = lastResult.signal_preview;
     if (!sp || !sp.channels?.length) return;
 
     const chs = sp.channels;
-    // Calcular separación vertical proporcional a la amplitud
     const stds = chs.map(c => {
       const vals = c.y || [];
       if (!vals.length) return 10;
@@ -386,23 +624,24 @@
         y: (c.y || []).map(v => v + offset),
         mode: 'lines',
         name: c.label,
-        line: { color: '#0077b6', width: 1.15 },
+        line: { color: thPlot.isDark ? '#38bdf8' : '#0077b6', width: 1.15 },
         showlegend: false,
         hovertemplate: `<b>${c.label}</b><br>%{x:.2f} s<extra></extra>`,
       });
     });
 
     Plotly.newPlot('eegSignalPlot', traces, {
-      ...PLOT_LAYOUT_BASE,
+      ...thPlot.base,
       height: Math.max(420, chs.length * 38 + 80),
       margin: { t: 18, b: 46, l: 64, r: 18 },
-      xaxis: { title: 'Tiempo (s)', gridcolor: '#e2e8f0' },
-      yaxis: { tickvals, ticktext, gridcolor: '#f1f5f9', zeroline: false },
+      xaxis: { title: 'Tiempo (s)', gridcolor: thPlot.gridcolor },
+      yaxis: { tickvals, ticktext, gridcolor: thPlot.gridcolor, zeroline: false },
     }, PLOT_CFG);
   }
 
   function renderPupilChart() {
     if (!lastResult || !window.Plotly) return;
+    const thPlot = getPlotlyTheme();
     const p = lastResult.pupil;
     if (!p || !p.t?.length) {
       $('eegPupilPlot').innerHTML = '<div class="empty-state">Este archivo XDF no contiene un stream de pupilometría.</div>';
@@ -410,18 +649,18 @@
     }
     Plotly.newPlot('eegPupilPlot', [{
       x: p.t, y: p.mean_series, mode: 'lines', name: 'Pupila media limpia',
-      line: { color: '#0077b6', width: 1.8 },
-      fill: 'tozeroy', fillcolor: 'rgba(0, 119, 182, 0.08)',
+      line: { color: thPlot.isDark ? '#38bdf8' : '#0077b6', width: 1.8 },
+      fill: 'tozeroy', fillcolor: thPlot.isDark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(0, 119, 182, 0.08)',
     }], {
-      ...PLOT_LAYOUT_BASE,
+      ...thPlot.base,
       height: 310,
       margin: { t: 22, b: 44, l: 54, r: 16 },
-      xaxis: { title: 'Tiempo (s)', gridcolor: '#e2e8f0' },
-      yaxis: { title: 'Diámetro pupilar (mm)', gridcolor: '#e2e8f0' },
+      xaxis: { title: 'Tiempo (s)', gridcolor: thPlot.gridcolor },
+      yaxis: { title: 'Diámetro pupilar (mm)', gridcolor: thPlot.gridcolor },
       annotations: [{
         xref: 'paper', yref: 'paper', x: 0.99, y: 0.96, xanchor: 'right',
         text: `Media: ${p.mean_mm} ± ${p.std_mm} mm (${p.srate} Hz)`,
-        showarrow: false, font: { size: 11, color: '#334155' },
+        showarrow: false, font: { size: 11, color: thPlot.mutedcolor },
       }],
     }, PLOT_CFG);
   }
@@ -554,6 +793,7 @@
     // Líneas verticales etiquetadas con sub-eventos + sombreado fisiológico SCR [+1 s, +5 s]
     const shapes = [];
     const annotations = [];
+    const thPlot = getPlotlyTheme();
     (comm.sub_events || []).forEach((ev, eIdx) => {
       shapes.push({
         type: 'line', xref: 'x', yref: 'paper',
@@ -571,28 +811,28 @@
         xref: 'x', yref: 'paper',
         text: `<b>${ev.label}</b> (${ev.t_rel_s.toFixed(1)}s)`,
         showarrow: false,
-        font: { size: 10.5, color: '#b91c1c' },
-        bgcolor: 'rgba(255,255,255,0.88)',
+        font: { size: 10.5, color: thPlot.isDark ? '#fca5a5' : '#b91c1c' },
+        bgcolor: thPlot.annotBg,
         bordercolor: 'rgba(220,38,38,0.35)',
         borderwidth: 1,
       });
     });
 
     Plotly.newPlot('eegTlPlot', traces, {
-      ...PLOT_LAYOUT_BASE,
+      ...thPlot.base,
       height: 700,
       margin: { t: 46, b: 48, l: 74, r: 22 },
       legend: { orientation: 'h', y: -0.09 },
       xaxis: {
         title: `Tiempo relativo desde STIM_START|${comm.commercial_id} (s)`,
         range: [0, Math.max(comm.duration_s, xT[xT.length - 1] || 1)],
-        gridcolor: '#e2e8f0',
+        gridcolor: thPlot.gridcolor,
         zeroline: true,
       },
-      yaxis:  { domain: [0.78, 1.00], title: 'FAA (log)', gridcolor: '#e2e8f0', zeroline: true, zerolinecolor: '#64748b' },
-      yaxis2: { domain: [0.52, 0.73], title: 'Engagement', gridcolor: '#e2e8f0' },
-      yaxis3: { domain: [0.26, 0.47], title: 'Theta Fr. (%)', gridcolor: '#e2e8f0' },
-      yaxis4: { domain: [0.00, 0.21], title: 'SCR (µS)', gridcolor: '#e2e8f0', zeroline: true },
+      yaxis:  { domain: [0.78, 1.00], title: 'FAA (log)', gridcolor: thPlot.gridcolor, zeroline: true, zerolinecolor: thPlot.zerolinecolor },
+      yaxis2: { domain: [0.52, 0.73], title: 'Engagement', gridcolor: thPlot.gridcolor },
+      yaxis3: { domain: [0.26, 0.47], title: 'Theta Fr. (%)', gridcolor: thPlot.gridcolor },
+      yaxis4: { domain: [0.00, 0.21], title: 'SCR (µS)', gridcolor: thPlot.gridcolor, zeroline: true },
       shapes,
       annotations,
     }, PLOT_CFG);
@@ -619,11 +859,18 @@
     });
     if (!lastResult) return;
     if (tab === 'psd') renderPsdChart();
+    else if (tab === 'topomap') renderTopomapAndLobes();
+    else if (tab === 'spectro') renderSpectrogramAndEvolution();
+    else if (tab === 'connect') renderConnectivityMatrix();
     else if (tab === 'erp') renderErpCharts();
     else if (tab === 'timeline') cargarEvolucionTemporal(false);
     else if (tab === 'signal') renderSignalChart();
     else if (tab === 'events') renderPupilChart();
   }
+
+  window.addEventListener('belap:themechange', () => {
+    if (lastResult && !$('view-eeg').hidden) cambiarSubtabEeg(activeTab);
+  });
 
   $('eegSubtabs').querySelectorAll('button').forEach(btn => {
     btn.onclick = () => cambiarSubtabEeg(btn.dataset.eegtab);

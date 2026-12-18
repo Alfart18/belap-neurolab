@@ -40,6 +40,218 @@ ROI_P300_DIADEM = ["P3", "P4", "PO7", "PO8"]
 
 FAA_PAIRS = [("F4", "F3"), ("Fp2", "Fp1"), ("AF8", "AF7")]
 
+# Coordenadas 2D normalizadas (sistema 10-10, radio cabeza = 1.0, nariz en y = +1.0)
+ELECTRODE_2D_COORDS: dict[str, tuple[float, float]] = {
+    "Fp1": (-0.31, 0.90), "Fpz": (0.00, 0.95), "Fp2": (0.31, 0.90),
+    "AF7": (-0.59, 0.74), "AF3": (-0.34, 0.72), "AFz": (0.00, 0.74), "AF4": (0.34, 0.72), "AF8": (0.59, 0.74),
+    "F7": (-0.81, 0.53), "F5": (-0.62, 0.51), "F3": (-0.42, 0.48), "F1": (-0.21, 0.48), "Fz": (0.00, 0.49),
+    "F2": (0.21, 0.48), "F4": (0.42, 0.48), "F6": (0.62, 0.51), "F8": (0.81, 0.53),
+    "FC5": (-0.68, 0.27), "FC3": (-0.47, 0.25), "FC1": (-0.24, 0.24), "FCz": (0.00, 0.24),
+    "FC2": (0.24, 0.24), "FC4": (0.47, 0.25), "FC6": (0.68, 0.27),
+    "T7": (-0.95, 0.00), "C5": (-0.71, 0.00), "C3": (-0.48, 0.00), "C1": (-0.24, 0.00), "Cz": (0.00, 0.00),
+    "C2": (0.24, 0.00), "C4": (0.48, 0.00), "C6": (0.71, 0.00), "T8": (0.95, 0.00),
+    "CP5": (-0.68, -0.27), "CP3": (-0.47, -0.25), "CP1": (-0.24, -0.24), "CPz": (0.00, -0.24),
+    "CP2": (0.24, -0.24), "CP4": (0.47, -0.25), "CP6": (0.68, -0.27),
+    "P7": (-0.81, -0.53), "P5": (-0.62, -0.51), "P3": (-0.42, -0.48), "P1": (-0.21, -0.48), "Pz": (0.00, -0.49),
+    "P2": (0.21, -0.48), "P4": (0.42, -0.48), "P6": (0.62, -0.51), "P8": (0.81, -0.53),
+    "PO7": (-0.59, -0.74), "PO3": (-0.34, -0.72), "POz": (0.00, -0.74), "PO4": (0.34, -0.72), "PO8": (0.59, -0.74),
+    "O1": (-0.31, -0.90), "Oz": (0.00, -0.95), "O2": (0.31, -0.90),
+}
+
+def _classify_lobe(ch_name: str) -> str:
+    c = ch_name.strip().upper()
+    if c.startswith(("FP", "AF", "F")) and not c.startswith("FC"):
+        return "Frontal"
+    if c.startswith(("FC", "C", "T")) and not c.startswith("CP"):
+        return "Central / Temporal"
+    if c.startswith(("CP", "P")) and not c.startswith("PO"):
+        return "Parietal"
+    if c.startswith(("PO", "O")):
+        return "Occipital"
+    return "Otro"
+
+
+def _compute_advanced_neuro_views(
+    data_r: np.ndarray,
+    sfreq: float,
+    channels: list[str],
+    good_idx: list[int],
+    bandas_por_canal: list[dict],
+) -> dict:
+    """Calcula visualizaciones cerebrales avanzadas: Espectrograma STFT, Evolución de Bandas,
+    Mapa Topográfico 2D (IDW), Perfil por Lóbulos y Matriz de Conectividad Inter-Canal."""
+    n_ch, n_t = data_r.shape
+    g_idx = good_idx if good_idx else list(range(n_ch))
+
+    # 1. Espectrograma Tiempo-Frecuencia (STFT) + Evolución temporal de bandas (%)
+    n_win = min(n_t, max(32, int(round(2.0 * sfreq))))
+    max_frames = 120
+    raw_step = max(8, int(round(0.25 * sfreq)))
+    if n_t > n_win:
+        step = max(raw_step, int(np.ceil((n_t - n_win) / max_frames)))
+    else:
+        step = max(8, n_win // 2)
+
+    hann = np.hanning(n_win)
+    scale = 1.0 / (sfreq * float(np.sum(hann ** 2)))
+    freqs_all = np.fft.rfftfreq(n_win, d=1.0 / sfreq)
+    f_mask = (freqs_all >= 0.5) & (freqs_all <= 30.0)
+    f_stft = freqs_all[f_mask]
+
+    # Agrupación por regiones para espectrograma seleccionable
+    lobe_indices: dict[str, list[int]] = {"Global": g_idx}
+    for ci in g_idx:
+        lb = _classify_lobe(channels[ci])
+        lobe_indices.setdefault(lb, []).append(ci)
+
+    stft_times: list[float] = []
+    stft_z_by_region: dict[str, list[list[float]]] = {k: [] for k in lobe_indices}
+    band_evo: dict[str, list[float]] = {b[0]: [] for b in BANDAS_EEG}
+
+    if n_t >= n_win and len(f_stft):
+        starts = list(range(0, n_t - n_win + 1, step))
+        for st in starts:
+            seg = data_r[:, st : st + n_win]
+            seg = seg - np.mean(seg, axis=1, keepdims=True)
+            fft_v = np.fft.rfft(seg * hann[None, :], axis=1)
+            p = (np.abs(fft_v) ** 2) * scale
+            if len(freqs_all) > 2:
+                p[:, 1:-1] *= 2.0
+            p_sub = p[:, f_mask]
+            stft_times.append(round((st + n_win * 0.5) / sfreq, 2))
+
+            for reg, idxs in lobe_indices.items():
+                reg_p = np.mean(p_sub[idxs], axis=0)
+                reg_db = 10.0 * np.log10(np.maximum(reg_p, 1e-6))
+                stft_z_by_region[reg].append([round(float(v), 2) for v in reg_db])
+
+            glob_p = np.mean(p_sub[g_idx], axis=0)
+            tot_p = float(np.sum(glob_p)) or 1e-12
+            for bname, f0, f1 in BANDAS_EEG:
+                bm = (f_stft >= f0) & (f_stft < f1)
+                band_evo[bname].append(round(float(np.sum(glob_p[bm]) / tot_p * 100.0), 2) if bm.any() else 0.0)
+
+        # Transponer matrices a [n_freqs][n_times] para Plotly Heatmap
+        stft_z_t = {}
+        for reg, rows_t in stft_z_by_region.items():
+            arr = np.asarray(rows_t, dtype=np.float64).T
+            stft_z_t[reg] = [[round(float(v), 2) for v in r] for r in arr]
+    else:
+        stft_z_t = {"Global": []}
+
+    # 2. Mapa Topográfico 2D (interpolación IDW sobre grilla 35x35 dentro de círculo unitario)
+    ch_coord_map = {k.lower(): v for k, v in ELECTRODE_2D_COORDS.items()}
+    topo_electrodes = []
+    for row in bandas_por_canal:
+        cname = row["Canal"]
+        xy = ch_coord_map.get(cname.lower())
+        if xy is None:
+            continue
+        alpha_v = float(row.get("Alpha_rel_pct", 0.0))
+        theta_v = float(row.get("Theta_rel_pct", 0.0))
+        beta_v = float(row.get("Beta_rel_pct", 0.0))
+        eng_v = round(beta_v / max(alpha_v + theta_v, 1e-3), 3)
+        topo_electrodes.append({
+            "label": cname,
+            "x": xy[0],
+            "y": xy[1],
+            "Delta": float(row.get("Delta_rel_pct", 0.0)),
+            "Theta": theta_v,
+            "Alpha": alpha_v,
+            "Beta": beta_v,
+            "Engagement": eng_v,
+            "status": row.get("Estado", "OK"),
+        })
+
+    grid_n = 35
+    gx = np.linspace(-1.02, 1.02, grid_n)
+    gy = np.linspace(-1.02, 1.02, grid_n)
+    GX, GY = np.meshgrid(gx, gy)
+    inside = (GX ** 2 + GY ** 2) <= 1.02
+    topo_grids: dict[str, list[list[float | None]]] = {}
+    if len(topo_electrodes) >= 3:
+        ex = np.array([e["x"] for e in topo_electrodes], dtype=np.float64)
+        ey = np.array([e["y"] for e in topo_electrodes], dtype=np.float64)
+        # Distancia cuadrática suavizada (IDW p=2.5 con regularización)
+        dx = GX[:, :, None] - ex[None, None, :]
+        dy = GY[:, :, None] - ey[None, None, :]
+        dist2 = dx * dx + dy * dy + 0.018
+        w = 1.0 / (dist2 ** 1.35)
+        w_sum = np.sum(w, axis=2)
+        for metric in ("Delta", "Theta", "Alpha", "Beta", "Engagement"):
+            vals = np.array([e[metric] for e in topo_electrodes], dtype=np.float64)
+            z = np.sum(w * vals[None, None, :], axis=2) / w_sum
+            topo_grids[metric] = [
+                [round(float(z[yi, xi]), 2) if inside[yi, xi] else None for xi in range(grid_n)]
+                for yi in range(grid_n)
+            ]
+
+    # 3. Perfil Espectral por Lóbulos (Radar)
+    lobe_rows = {}
+    for row in bandas_por_canal:
+        lb = _classify_lobe(row["Canal"])
+        lobe_rows.setdefault(lb, []).append(row)
+    lobe_profile = []
+    for lb in ("Frontal", "Central / Temporal", "Parietal", "Occipital", "Otro"):
+        rlist = lobe_rows.get(lb)
+        if not rlist:
+            continue
+        lobe_profile.append({
+            "lobe": lb,
+            "channels": [r["Canal"] for r in rlist],
+            "Delta": round(float(np.mean([r["Delta_rel_pct"] for r in rlist])), 2),
+            "Theta": round(float(np.mean([r["Theta_rel_pct"] for r in rlist])), 2),
+            "Alpha": round(float(np.mean([r["Alpha_rel_pct"] for r in rlist])), 2),
+            "Beta": round(float(np.mean([r["Beta_rel_pct"] for r in rlist])), 2),
+        })
+
+    # 4. Matriz de Conectividad Funcional (Correlación Pearson: Global, Alpha 8-13 Hz, Theta 4-8 Hz)
+    def _corr_matrix(sig: np.ndarray) -> list[list[float]]:
+        if sig.shape[0] < 2 or sig.shape[1] < 16:
+            return []
+        std = np.std(sig, axis=1)
+        safe = sig.copy()
+        zero_m = std < 1e-12
+        if np.any(zero_m):
+            safe[zero_m] = 0.0
+        c = np.corrcoef(safe)
+        c = np.nan_to_num(c, nan=0.0, posinf=0.0, neginf=0.0)
+        np.fill_diagonal(c, 1.0)
+        return [[round(float(v), 3) for v in row] for row in c]
+
+    # Submuestreo ligero para conectividad rápida en grabaciones largas
+    n_conn = min(n_t, int(round(60.0 * sfreq)))
+    seg_conn = data_r[:, :n_conn]
+    conn_global = _corr_matrix(seg_conn)
+    conn_alpha = _corr_matrix(_zero_phase_bandpass_notch(seg_conn, sfreq, 8.0, 13.0, 0.0))
+    conn_theta = _corr_matrix(_zero_phase_bandpass_notch(seg_conn, sfreq, 4.0, 8.0, 0.0))
+
+    return {
+        "spectrogram": {
+            "times_s": stft_times,
+            "freqs_hz": [round(float(f), 2) for f in f_stft],
+            "regions": list(stft_z_t.keys()),
+            "z_db": stft_z_t,
+        },
+        "band_evolution": {
+            "times_s": stft_times,
+            "series": band_evo,
+        },
+        "topomap": {
+            "gx": [round(float(v), 3) for v in gx],
+            "gy": [round(float(v), 3) for v in gy],
+            "electrodes": topo_electrodes,
+            "grids": topo_grids,
+        },
+        "lobe_profile": lobe_profile,
+        "connectivity": {
+            "channels": channels,
+            "global": conn_global,
+            "alpha": conn_alpha,
+            "theta": conn_theta,
+        },
+    }
+
 
 def _zero_phase_bandpass_notch(
     data_ch_t: np.ndarray,
@@ -518,6 +730,8 @@ def ejecutar_pipeline_eeg(
         ],
     }
 
+    advanced_views = _compute_advanced_neuro_views(data_r, sfreq_eff, channels, good_idx, bandas_por_canal)
+
     return {
         "meta": {
             "file_name": ext["file_name"],
@@ -562,6 +776,7 @@ def ejecutar_pipeline_eeg(
             "conditions": erp_conditions,
         },
         "signal_preview": signal_preview,
+        "advanced": advanced_views,
         "pupil": ext["pupil"],
         "eventos": eventos[:250],
     }

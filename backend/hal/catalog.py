@@ -484,6 +484,12 @@ class DeviceConfigStore:
             str(raw_serial if raw_serial is not None else f"{prof.serial_prefix}001"),
             prof,
         )
+        # Impedir duplicación de número de serie entre dispositivos distintos del inventario
+        for existing in self._data["devices"]:
+            if existing.get("uuid") != dev_uuid and str(existing.get("serial") or "").strip().upper() == serial.upper():
+                raise ValueError(
+                    f"El número de serie '{serial}' ya está registrado en el dispositivo '{existing.get('name', existing.get('device_type'))}'."
+                )
         serial_sec = ""
         if prof.dual_serial:
             raw_sec = str(dev.get("serial_secondary") or "").strip()

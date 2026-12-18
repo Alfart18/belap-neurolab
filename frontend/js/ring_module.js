@@ -3,18 +3,12 @@
    Gráficos clínicos claros (plotly_white) + respuestas SCR (+1..+5 s) + Excel
    ========================================================================== */
 (() => {
-  const { $, api, escapeHtml, switchView } = window.Studio;
+  const { $, api, escapeHtml, switchView, getPlotlyTheme } = window.Studio;
 
   let currentSource = null;
   let currentFileName = null;
   let lastResult = null;
 
-  const PLOT_BASE = {
-    template: 'plotly_white',
-    paper_bgcolor: '#ffffff',
-    plot_bgcolor: '#fafbfc',
-    font: { family: '"Segoe UI", system-ui, sans-serif', color: '#0f172a', size: 12 },
-  };
   const PLOT_CFG = { responsive: true, displaylogo: false };
 
   function setRingStatus(msg, isErr = false) {
@@ -143,6 +137,7 @@
     ], res.eda?.peaks || []);
 
     if (!window.Plotly) return;
+    const thPlot = getPlotlyTheme();
 
     // Gráfico EDA (Total, SCL tónica, SCR fásica y picos)
     if (res.eda?.t?.length) {
@@ -157,10 +152,10 @@
           marker: { color: '#dc2626', size: 7, symbol: 'triangle-up' },
         },
       ], {
-        ...PLOT_BASE,
+        ...thPlot.base,
         height: 310, margin: { t: 24, b: 44, l: 58, r: 58 },
-        xaxis: { title: 'Tiempo (s)', gridcolor: '#e2e8f0' },
-        yaxis: { title: 'EDA / SCL (µS)', gridcolor: '#e2e8f0' },
+        xaxis: { title: 'Tiempo (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'EDA / SCL (µS)', gridcolor: thPlot.gridcolor },
         yaxis2: { title: 'SCR fásica (µS)', overlaying: 'y', side: 'right', showgrid: false },
         legend: { orientation: 'h', y: 1.14 },
       }, PLOT_CFG);
@@ -175,10 +170,10 @@
         { x: res.bvp.t, y: res.bvp.bvp_clean, mode: 'lines', name: 'BVP filtrada (0.5–4 Hz)', line: { color: '#dc2626', width: 1.2 } },
         { x: bts.map(b => b.t_s), y: bts.map(b => b.hr_bpm), mode: 'lines+markers', name: 'HR instantánea (bpm)', yaxis: 'y2', line: { color: '#0077b6', width: 1.8 }, marker: { size: 4 } },
       ], {
-        ...PLOT_BASE,
+        ...thPlot.base,
         height: 280, margin: { t: 24, b: 44, l: 54, r: 54 },
-        xaxis: { title: 'Tiempo (s)', gridcolor: '#e2e8f0' },
-        yaxis: { title: 'BVP (u.a.)', gridcolor: '#e2e8f0' },
+        xaxis: { title: 'Tiempo (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'BVP (u.a.)', gridcolor: thPlot.gridcolor },
         yaxis2: { title: 'HR (bpm)', overlaying: 'y', side: 'right', showgrid: false },
         legend: { orientation: 'h', y: 1.15 },
       }, PLOT_CFG);
@@ -193,16 +188,20 @@
         x: res.acc.t, y: res.acc.dyn_g, mode: 'lines', name: 'Aceleración dinámica (G)',
         line: { color: '#d97706', width: 1.5 }, fill: 'tozeroy', fillcolor: 'rgba(217,119,6,0.08)',
       }], {
-        ...PLOT_BASE,
+        ...thPlot.base,
         height: 280, margin: { t: 24, b: 44, l: 54, r: 16 },
-        xaxis: { title: 'Tiempo (s)', gridcolor: '#e2e8f0' },
-        yaxis: { title: 'Desviación dinámica (G)', gridcolor: '#e2e8f0' },
+        xaxis: { title: 'Tiempo (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Desviación dinámica (G)', gridcolor: thPlot.gridcolor },
         shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: th, y1: th, line: { color: '#dc2626', dash: 'dash', width: 1.3 } }],
       }, PLOT_CFG);
     } else {
       $('ringAccPlot').innerHTML = '<div class="empty-state">Este stream no incluye canales de acelerómetro 3 ejes.</div>';
     }
   }
+
+  window.addEventListener('belap:themechange', () => {
+    if (lastResult && !$('view-ring').hidden) renderRingResults(lastResult);
+  });
 
   window.Studio.onEnterRing = () => {
     cargarGrabacionesRing();

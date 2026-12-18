@@ -280,8 +280,17 @@ body {
   .nav-pill-subtle { margin-left: 3px; padding-left: 8px; }
 }
 @media (max-width: 1180px) {
-  .nav-pill { padding: 0 5.5px; font-size: 11.5px; }
+  .clinic-brand-left { padding-right: 7px; gap: 6px; }
+  .brand-mark strong { font-size: 11.5px; }
+  .nav-pill { padding: 0 5px; font-size: 11.5px; gap: 3px; }
+  .nav-pill-subtle { margin-left: 2px; padding-left: 6px; }
   .clinic-brand { gap: 4px; }
+  .sys-health-btn { padding: 2px 6px; font-size: 10.5px; }
+}
+@media (max-width: 1040px) {
+  .brand-mark { display: none; }
+  .nav-step-num { display: none; }
+  .nav-pill { padding: 0 5px; font-size: 11px; }
 }
 
 .live-dot {
@@ -444,10 +453,9 @@ select option { background: var(--surface); color: var(--ink); }
 
 .field-lbl {
   display: block;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
   color: var(--muted);
   margin-bottom: 4px;
 }
@@ -932,24 +940,29 @@ select option { background: var(--surface); color: var(--ink); }
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-wrap: nowrap;
+  gap: 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 0 16px;
+  padding: 0 14px;
   min-height: 38px;
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.studio-subtabs { display: flex; gap: 2px; flex-wrap: wrap; }
+.studio-subtabs { display: flex; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.studio-subtabs::-webkit-scrollbar { display: none; }
 .studio-subtabs button {
   position: relative;
   border: none;
   border-radius: 0;
   background: transparent;
   color: var(--ink-secondary);
-  padding: 9px 10px;
+  padding: 9px 9px;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .studio-subtabs button:hover { color: var(--ink); background: var(--surface-subtle); }
 .studio-subtabs button.active { background: transparent; color: var(--primary-bright); font-weight: 600; }
@@ -993,7 +1006,7 @@ select option { background: var(--surface); color: var(--ink); }
 .kpi-card span { display: block; font-size: 10px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .kpi-card strong { display: block; margin-top: 3px; font: 700 14.5px var(--mono); color: var(--ink); }
 
-.plot-card { min-height: 290px; background: #FFFFFF; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; }
+.plot-card { min-height: 290px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; }
 .empty-state {
   padding: 20px 14px;
   text-align: center;
@@ -1016,10 +1029,10 @@ select option { background: var(--surface); color: var(--ink); }
 .xdf-box { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); }
 .expert-panel { margin-top: 10px; }
 
-.table-wrap { overflow: auto; max-height: 440px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.table-wrap { overflow: auto; max-height: 440px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 table.data-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
 table.data-tbl th, table.data-tbl td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
-table.data-tbl th { background: var(--surface-subtle); color: var(--ink-secondary); position: sticky; top: 0; z-index: 1; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+table.data-tbl th { background: var(--surface-subtle); color: var(--ink-secondary); position: sticky; top: 0; z-index: 1; font-weight: 600; font-size: 11.5px; letter-spacing: 0.01em; }
 table.data-tbl tr:hover td { background: var(--surface-hover); }
 table.data-tbl tr.row-selected td { background: var(--primary-soft); color: var(--row-sel-ink); font-weight: 600; }
 table.data-tbl tr.clickable { cursor: pointer; }

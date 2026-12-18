@@ -29,7 +29,7 @@
       <button type="button" class="nav-pill active" data-view="devices"><span class="nav-step-num">01</span>Dispositivos</button>
       <button type="button" class="nav-pill" data-view="checking"><span class="nav-step-num">02</span>Verificación Sensores</button>
       <button type="button" class="nav-pill" data-view="recorder">
-        <span class="nav-step-num">03</span>Grabación y Marcadores
+        <span class="nav-step-num">03</span>Experimentos y Grabación
         <span class="live-dot" id="topRecPill" hidden title="Grabación XDF activa"></span>
       </button>
       <button type="button" class="nav-pill" data-view="analysis"><span class="nav-step-num">04</span>Análisis y Datos</button>
@@ -292,12 +292,22 @@
         <div class="footer-nav-bar">
           <button type="button" id="backToDevicesBtn">← Dispositivos</button>
           <span class="muted">Paso 2 de 3 · Filtros visuales no destructivos (grabación siempre en señal cruda)</span>
-          <button type="button" class="btn-primary" id="goRecordingBtn">Iniciar Grabación XDF →</button>
+          <button type="button" class="btn-primary" id="goRecordingBtn">Siguiente: Experimentos y Grabación →</button>
         </div>
       </section>
 
-      <!-- ==================== VISTA 3: GRABACIÓN Y MARCADORES ==================== -->
+      <!-- ==================== VISTA 3: EXPERIMENTOS Y GRABACIÓN LSL ==================== -->
       <section id="view-recorder" hidden>
+        <div class="subnav-bar">
+          <div class="studio-subtabs" id="step3Subtabs">
+            <button type="button" class="active" data-s3tab="live">Grabación LSL y Marcadores</button>
+            <button type="button" data-s3tab="experiments">Diseño de Experimentos (Protocolos)</button>
+          </div>
+          <span class="muted" style="font-size:11.5px">Ejecuta un experimento guiado con estímulos o realiza una grabación LSL libre</span>
+        </div>
+
+        <!-- 3A: Grabación LSL y Marcadores en vivo -->
+        <div id="subview-rec-live" style="display:flex;flex-direction:column;flex:1;min-height:0">
         <div id="recBanner" class="rec-strip">
           <div class="row" style="gap:18px">
             <div>
@@ -390,9 +400,121 @@
             </div>
           </aside>
         </div>
+        </div>
+
+        <!-- 3B: Diseño y Ejecución de Experimentos (Protocolos Audiovisuales / SAM / LSL) -->
+        <div id="view-experiments" class="analysis-body" hidden>
+          <div class="exp-layout">
+            <aside class="card">
+              <div class="card-head">
+                <h3>Protocolos</h3>
+                <button type="button" class="btn-sm btn-primary" id="expNewBtn">Nuevo</button>
+              </div>
+              <div id="expLibraryList" class="exp-timeline"></div>
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+                <strong style="font-size:12.5px">Ejecuciones recientes</strong>
+                <div id="expRunsList" class="rec-file-list" style="max-height:190px"></div>
+              </div>
+            </aside>
+
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Diseño de Experimento</h2>
+                  <span class="muted">Secuencia de instrucciones, línea base, estímulos audiovisuales MP4 y encuestas SAM</span>
+                </div>
+                <div class="row">
+                  <button type="button" class="btn-sm" id="expSaveBtn">Guardar</button>
+                  <button type="button" class="btn-sm btn-primary" id="expRunBtn">Ejecutar</button>
+                </div>
+              </div>
+              <div class="param-grid" style="margin-top:0;margin-bottom:10px">
+                <div><label class="field-lbl">Nombre del protocolo</label><input type="text" id="expNameInput" value="Protocolo de Estudio"></div>
+                <div><label class="field-lbl">Código de participante (sub-)</label><input type="text" id="expRunPartInput" value="P001"></div>
+                <div>
+                  <label class="field-lbl">Orden de estímulos</label>
+                  <select id="expOrderSel">
+                    <option value="secuencial">Secuencial (orden fijo)</option>
+                    <option value="aleatorio">Aleatorizado</option>
+                    <option value="contrabalanceado">Contrabalanceado (Cuadrado Latino)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-lbl">Lavado neutro / baseline entre videos (s)</label>
+                  <div class="row" style="gap:8px">
+                    <label class="switch-row" style="margin:0"><input type="checkbox" id="expWashoutChk"> Activar</label>
+                    <input type="number" id="expWashoutDur" value="7" min="1" max="60" step="1" style="width:74px">
+                  </div>
+                </div>
+              </div>
+              <div class="row" style="margin-bottom:10px">
+                <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos (STIM_START / STIM_END / SUB_EVENT)</label>
+              </div>
+              <div class="row" style="padding:8px 10px;border-radius:4px;background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:10px;flex-wrap:wrap">
+                <span class="muted">Añadir bloque:</span>
+                <button type="button" class="btn-sm" data-add-blk="instrucciones">Instrucciones</button>
+                <button type="button" class="btn-sm" data-add-blk="baseline">Línea Base</button>
+                <button type="button" class="btn-sm" data-add-blk="imagen">Imagen</button>
+                <button type="button" class="btn-sm" data-add-blk="video">Video</button>
+                <button type="button" class="btn-sm" data-add-blk="estimulo_texto">Texto</button>
+                <button type="button" class="btn-sm" data-add-blk="cuestionario">Escala SAM</button>
+              </div>
+              <div id="expBlocksTimeline" class="exp-timeline"></div>
+              <div id="expStatusBar" class="status-bar" style="margin-top:12px">Selecciona un bloque para editar sus propiedades o pulsa Ejecutar.</div>
+            </section>
+
+            <aside class="card">
+              <div class="card-head">
+                <h3>Propiedades</h3>
+                <button type="button" class="btn-sm btn-danger" id="expDelBlkBtn" hidden>Eliminar</button>
+              </div>
+              <div id="expPropEmpty" class="empty-state">Selecciona un bloque de la secuencia.</div>
+              <div id="expPropForm" hidden>
+                <label class="field-lbl">Nombre</label><input type="text" id="epNombre">
+                <div class="param-grid">
+                  <div><label class="field-lbl">Duración (s · 0 = manual)</label><input type="number" id="epDuracion" min="0" step="1" value="5"></div>
+                  <div><label class="field-lbl">Marcador LSL</label><input type="text" id="epMarker"></div>
+                </div>
+                <div style="margin-top:8px"><label class="switch-row"><input type="checkbox" id="epAvanzarTecla" checked> Avanzar con Espacio / clic</label></div>
+                <div style="margin-top:8px"><label class="field-lbl">Título</label><input type="text" id="epTitulo"></div>
+                <div style="margin-top:8px"><label class="field-lbl">Texto</label><textarea id="epTexto" rows="3" style="min-height:78px;resize:vertical"></textarea></div>
+                <div id="epMediaRow" style="margin-top:10px" hidden>
+                  <label class="field-lbl">Archivo multimedia (Imagen o Video .mp4 H.264/AAC)</label>
+                  <div class="row">
+                    <button type="button" class="btn-sm btn-primary" id="epUploadMediaBtn">Cargar archivo</button>
+                    <input type="file" id="epMediaInput" accept="image/*,video/mp4,video/webm,video/*" hidden>
+                    <span class="muted mono" id="epMediaName">Sin archivo</span>
+                  </div>
+                </div>
+                <div id="epVideoRow" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)" hidden>
+                  <label class="field-lbl">ID de comercial (video_id para STIM_START|id)</label>
+                  <input type="text" id="epVideoId" placeholder="Ej. COM_MARCA_A" style="margin-bottom:8px">
+                  <div class="row" style="justify-content:space-between;margin-bottom:4px">
+                    <label class="field-lbl" style="margin:0">Sub-eventos temporales LSL</label>
+                    <button type="button" class="btn-sm btn-ghost" id="epSubJsonToggle">Importar JSON</button>
+                  </div>
+                  <div id="epSubEventsList" class="aoi-list" style="margin-bottom:6px;max-height:140px;overflow:auto"></div>
+                  <div class="row" style="gap:6px;margin-bottom:6px">
+                    <input type="text" id="epSubTimeIn" placeholder="00:12.400" style="width:94px" title="Tiempo MM:SS.mmm o segundos">
+                    <input type="text" id="epSubMarkerIn" placeholder="BRAND_ONSET" style="flex:1">
+                    <button type="button" class="btn-sm btn-primary" id="epSubAddBtn">+</button>
+                  </div>
+                  <div id="epSubJsonBox" style="margin-top:6px" hidden>
+                    <textarea id="epSubJsonIn" style="min-height:76px;font-family:monospace;font-size:11px" placeholder='[{"t":"00:12.400","marker":"BRAND_ONSET"},{"t":"00:18.200","marker":"LOGO_OUT"}]'></textarea>
+                    <button type="button" class="btn-sm" id="epSubJsonApplyBtn" style="margin-top:4px;width:100%">Aplicar JSON / Líneas</button>
+                  </div>
+                </div>
+                <div id="epSurveyRow" style="margin-top:10px" hidden>
+                  <label class="field-lbl">Preguntas (escala 1–9, una por línea)</label>
+                  <textarea id="epSurveyLines" style="min-height:90px"></textarea>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
       </section>
 
-      <!-- ==================== VISTA 4: ANÁLISIS, GESTOR DE DATOS Y MÓDULOS ==================== -->
+      <!-- ==================== VISTA 4: ANÁLISIS, MÉTRICAS Y GESTOR DE DATOS ==================== -->
       <section id="view-analysis" hidden>
         <div class="subnav-bar">
           <div class="studio-subtabs" id="analysisSubtabs">
@@ -403,7 +525,6 @@
             <button type="button" data-atab="capture">Eye Tracking: ROI/AOI</button>
             <button type="button" data-atab="studio" id="navStudio" disabled>Resultados y Mapas</button>
             <button type="button" data-atab="batch">Lotes</button>
-            <button type="button" data-atab="experiments">Experimentos</button>
             <button type="button" data-atab="studies">Estudios SQLite</button>
           </div>
           <div class="row">
@@ -422,6 +543,21 @@
               <h3>Grabaciones Locales (XDF · Exportación EDF+ / CSV · Auditoría Sync)</h3>
             </div>
             <button type="button" class="btn-sm" id="recRefreshFilesBtn">Actualizar lista</button>
+          </div>
+          <div id="managerStatusBar" class="status-bar" style="margin-bottom:10px" hidden></div>
+          <div id="managerSyncAuditBox" class="card" style="margin-bottom:12px" hidden>
+            <div class="card-head">
+              <div>
+                <h3>Auditoría de Sincronización Multimodal</h3>
+                <div class="muted" id="mgrSyncAuditFileLbl">—</div>
+              </div>
+              <div class="row">
+                <span class="badge" id="mgrSyncAuditOverallBadge">—</span>
+                <button type="button" class="btn-sm btn-ghost" id="closeMgrSyncAuditBtn">Cerrar</button>
+              </div>
+            </div>
+            <div id="mgrSyncAuditWarnings"></div>
+            <div class="table-wrap" id="mgrSyncAuditTableWrap"></div>
           </div>
           <div id="recFileList" class="rec-file-list"></div>
         </div>
@@ -472,11 +608,14 @@
               <div id="eegKpiStrip" class="kpi-strip"></div>
 
               <div class="studio-subtabs" id="eegSubtabs">
-                <button type="button" class="active" data-eegtab="psd">PSD (Absoluto y Relativo)</button>
-                <button type="button" data-eegtab="erp">ERP (N200 y P300)</button>
-                <button type="button" data-eegtab="timeline">Evolución Temporal (Comerciales)</button>
-                <button type="button" data-eegtab="signal">Señal Preprocesada</button>
-                <button type="button" data-eegtab="bands">Tabla de Bandas por Canal</button>
+                <button type="button" class="active" data-eegtab="psd">PSD (Espectro)</button>
+                <button type="button" data-eegtab="topomap">Mapa Cerebral 2D y Lóbulos</button>
+                <button type="button" data-eegtab="spectro">Espectrograma y Bandas (t)</button>
+                <button type="button" data-eegtab="connect">Conectividad</button>
+                <button type="button" data-eegtab="erp">ERP (N200/P300)</button>
+                <button type="button" data-eegtab="timeline">Evolución Comerciales</button>
+                <button type="button" data-eegtab="signal">Señal Limpia</button>
+                <button type="button" data-eegtab="bands">Tablas de Bandas</button>
                 <button type="button" data-eegtab="events">Eventos y Pupila</button>
               </div>
 
@@ -493,6 +632,87 @@
                     </div>
                   </div>
                   <div id="eegPsdPlot" style="width:100%;min-height:380px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-topomap" class="eeg-pane" hidden>
+                <div class="ab-grid">
+                  <div class="card">
+                    <div class="card-head">
+                      <div>
+                        <h3>Mapa Topográfico 2D de Actividad Cerebral</h3>
+                        <span class="muted">Distribución espacial interpolada sobre el cuero cabelludo (10-10)</span>
+                      </div>
+                      <select id="topoBandSel" style="width:auto;padding:4px 8px">
+                        <option value="Alpha" selected>Alpha (8–13 Hz · %)</option>
+                        <option value="Theta">Theta (4–8 Hz · %)</option>
+                        <option value="Beta">Beta (13–30 Hz · %)</option>
+                        <option value="Delta">Delta (0.5–4 Hz · %)</option>
+                        <option value="Engagement">Engagement β/(α+θ)</option>
+                      </select>
+                    </div>
+                    <div id="eegTopomapPlot" style="width:100%;min-height:390px"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-head">
+                      <div>
+                        <h3>Perfil Espectral por Lóbulos (Radar)</h3>
+                        <span class="muted">Comparación de potencia relativa (%) entre regiones cerebrales</span>
+                      </div>
+                    </div>
+                    <div id="eegLobeRadarPlot" style="width:100%;min-height:390px"></div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head">
+                    <h3>Composición de Ondas por Electrodo (Delta · Theta · Alpha · Beta · 100%)</h3>
+                  </div>
+                  <div id="eegChannelBandsBarPlot" style="width:100%;min-height:310px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-spectro" class="eeg-pane" hidden>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head">
+                    <div>
+                      <h3>Espectrograma Tiempo-Frecuencia (STFT · 0.5–30 Hz en dB)</h3>
+                      <span class="muted">Evolución espectral continua con bandas Delta/Theta/Alpha/Beta y marcadores de eventos</span>
+                    </div>
+                    <select id="spectroRegionSel" style="width:auto;padding:4px 8px">
+                      <option value="Global" selected>Global (todos los canales buenos)</option>
+                    </select>
+                  </div>
+                  <div id="eegSpectroPlot" style="width:100%;min-height:380px"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Evolución Temporal de Bandas Cerebrales (%)</h3>
+                      <span class="muted">Dominancia relativa de Delta, Theta, Alpha y Beta a lo largo de la sesión</span>
+                    </div>
+                    <select id="bandEvoModeSel" style="width:auto;padding:4px 8px">
+                      <option value="stacked" selected>Área apilada (100%)</option>
+                      <option value="lines">Curvas independientes</option>
+                    </select>
+                  </div>
+                  <div id="eegBandEvoPlot" style="width:100%;min-height:310px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-connect" class="eeg-pane" hidden>
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Matriz de Conectividad Funcional Inter-Canal (Correlación Pearson r)</h3>
+                      <span class="muted">Acoplamiento sincrónico entre electrodos (+1 sincronía en fase · −1 oposición · 0 independiente)</span>
+                    </div>
+                    <select id="connBandSel" style="width:auto;padding:4px 8px">
+                      <option value="global" selected>Banda completa preprocesada</option>
+                      <option value="alpha">Banda Alpha (8–13 Hz)</option>
+                      <option value="theta">Banda Theta (4–8 Hz)</option>
+                    </select>
+                  </div>
+                  <div id="eegConnectPlot" style="width:100%;min-height:480px"></div>
                 </div>
               </div>
 
@@ -602,7 +822,7 @@
 
           <section style="min-width:0">
             <div id="ringEmpty" class="card empty-state">
-              Selecciona un archivo <code>.xdf</code> en el panel izquierdo para ejecutar el análisis dedicado de <strong>Bitbrain Ring</strong>:<br>
+              Selecciona un archivo <code>.xdf</code> en el panel de parámetros para ejecutar el análisis dedicado de <strong>Bitbrain Ring</strong>:<br>
               Descomposición EDA tónica (SCL) / fásica (SCR) · Picos SCR y ventana post-estímulo (1–5 s) · Pulso BVP/HR · Detección de artefactos de movimiento por acelerómetro (±4G).
             </div>
 
@@ -735,6 +955,9 @@
             </div>
 
             <div id="videoPanel">
+              <div id="captureEmptyHint" class="empty-state" style="margin-bottom:10px">
+                Aún no has cargado una sesión de Eye Tracking. Ve primero a <strong>Eye Tracking: Carga</strong> y selecciona tu carpeta Tobii o archivo TSV/MP4 para habilitar el video, el recorte ROI y las AOIs dinámicas por keyframes.
+              </div>
               <div id="videoViewport" class="viewport">
                 <div id="videoZoomBadge" class="zoom-pill" hidden>100%</div>
                 <div id="videoStage" class="stage"><video id="movie" playsinline preload="auto"></video><canvas id="gazeOverlay"></canvas></div>
@@ -1069,117 +1292,7 @@
           </div>
         </div>
 
-        <!-- 4H: Experimentos -->
-        <div id="view-experiments" hidden>
-<div class="exp-layout">
-          <aside class="card">
-            <div class="card-head">
-              <h3>Protocolos</h3>
-              <button type="button" class="btn-sm btn-primary" id="expNewBtn">Nuevo</button>
-            </div>
-            <div id="expLibraryList" class="exp-timeline"></div>
-            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-              <strong style="font-size:12.5px">Ejecuciones recientes</strong>
-              <div id="expRunsList" class="rec-file-list" style="max-height:190px"></div>
-            </div>
-          </aside>
-
-          <section class="card">
-            <div class="card-head">
-              <div>
-                <h2>Diseño de Experimento</h2>
-                <span class="muted">Secuencia de instrucciones, línea base, estímulos y encuestas SAM</span>
-              </div>
-              <div class="row">
-                <button type="button" class="btn-sm" id="expSaveBtn">Guardar</button>
-                <button type="button" class="btn-sm btn-primary" id="expRunBtn">Ejecutar</button>
-              </div>
-            </div>
-            <div class="param-grid" style="margin-top:0;margin-bottom:10px">
-              <div><label class="field-lbl">Nombre del protocolo</label><input type="text" id="expNameInput" value="Protocolo de Estudio"></div>
-              <div><label class="field-lbl">Código de participante (sub-)</label><input type="text" id="expRunPartInput" value="P001"></div>
-              <div>
-                <label class="field-lbl">Orden de estímulos</label>
-                <select id="expOrderSel">
-                  <option value="secuencial">Secuencial (orden fijo)</option>
-                  <option value="aleatorio">Aleatorizado</option>
-                  <option value="contrabalanceado">Contrabalanceado (Cuadrado Latino)</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-lbl">Lavado neutro / baseline entre videos (s)</label>
-                <div class="row" style="gap:8px">
-                  <label class="switch-row" style="margin:0"><input type="checkbox" id="expWashoutChk"> Activar</label>
-                  <input type="number" id="expWashoutDur" value="7" min="1" max="60" step="1" style="width:74px">
-                </div>
-              </div>
-            </div>
-            <div class="row" style="margin-bottom:10px">
-              <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos (STIM_START / STIM_END / SUB_EVENT)</label>
-            </div>
-            <div class="row" style="padding:8px 10px;border-radius:6px;background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:10px">
-              <span class="muted">Añadir bloque:</span>
-              <button type="button" class="btn-sm" data-add-blk="instrucciones">Instrucciones</button>
-              <button type="button" class="btn-sm" data-add-blk="baseline">Línea Base</button>
-              <button type="button" class="btn-sm" data-add-blk="imagen">Imagen</button>
-              <button type="button" class="btn-sm" data-add-blk="video">Video</button>
-              <button type="button" class="btn-sm" data-add-blk="estimulo_texto">Texto</button>
-              <button type="button" class="btn-sm" data-add-blk="cuestionario">Escala SAM</button>
-            </div>
-            <div id="expBlocksTimeline" class="exp-timeline"></div>
-            <div id="expStatusBar" class="status-bar" style="margin-top:12px">Selecciona un bloque para editar sus propiedades o pulsa Ejecutar.</div>
-          </section>
-
-          <aside class="card">
-            <div class="card-head">
-              <h3>Propiedades</h3>
-              <button type="button" class="btn-sm btn-danger" id="expDelBlkBtn" hidden>Eliminar</button>
-            </div>
-            <div id="expPropEmpty" class="empty-state">Selecciona un bloque de la secuencia.</div>
-            <div id="expPropForm" hidden>
-              <label class="field-lbl">Nombre</label><input type="text" id="epNombre">
-              <div class="param-grid">
-                <div><label class="field-lbl">Duración (s · 0 = manual)</label><input type="number" id="epDuracion" min="0" step="1" value="5"></div>
-                <div><label class="field-lbl">Marcador LSL</label><input type="text" id="epMarker"></div>
-              </div>
-              <div style="margin-top:8px"><label class="switch-row"><input type="checkbox" id="epAvanzarTecla" checked> Avanzar con Espacio / clic</label></div>
-              <div style="margin-top:8px"><label class="field-lbl">Título</label><input type="text" id="epTitulo"></div>
-              <div style="margin-top:8px"><label class="field-lbl">Texto</label><textarea id="epTexto"></textarea></div>
-              <div id="epMediaRow" style="margin-top:10px" hidden>
-                <label class="field-lbl">Archivo multimedia (Imagen o Video .mp4 H.264/AAC)</label>
-                <div class="row">
-                  <button type="button" class="btn-sm btn-primary" id="epUploadMediaBtn">Cargar archivo</button>
-                  <input type="file" id="epMediaInput" accept="image/*,video/mp4,video/webm,video/*" hidden>
-                  <span class="muted mono" id="epMediaName">Sin archivo</span>
-                </div>
-              </div>
-              <div id="epVideoRow" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)" hidden>
-                <label class="field-lbl">ID de comercial (video_id para STIM_START|id)</label>
-                <input type="text" id="epVideoId" placeholder="Ej. COM_MARCA_A" style="margin-bottom:8px">
-                <div class="row" style="justify-content:space-between;margin-bottom:4px">
-                  <label class="field-lbl" style="margin:0">Sub-eventos temporales LSL</label>
-                  <button type="button" class="btn-sm btn-ghost" id="epSubJsonToggle">Importar JSON</button>
-                </div>
-                <div id="epSubEventsList" class="aoi-list" style="margin-bottom:6px;max-height:140px;overflow:auto"></div>
-                <div class="row" style="gap:6px;margin-bottom:6px">
-                  <input type="text" id="epSubTimeIn" placeholder="00:12.400" style="width:94px" title="Tiempo MM:SS.mmm o segundos">
-                  <input type="text" id="epSubMarkerIn" placeholder="BRAND_ONSET" style="flex:1">
-                  <button type="button" class="btn-sm btn-primary" id="epSubAddBtn">+</button>
-                </div>
-                <div id="epSubJsonBox" style="margin-top:6px" hidden>
-                  <textarea id="epSubJsonIn" style="min-height:76px;font-family:monospace;font-size:11px" placeholder='[{"t":"00:12.400","marker":"BRAND_ONSET"},{"t":"00:18.200","marker":"LOGO_OUT"}]'></textarea>
-                  <button type="button" class="btn-sm" id="epSubJsonApplyBtn" style="margin-top:4px;width:100%">Aplicar JSON / Líneas</button>
-                </div>
-              </div>
-              <div id="epSurveyRow" style="margin-top:10px" hidden>
-                <label class="field-lbl">Preguntas (escala 1–9, una por línea)</label>
-                <textarea id="epSurveyLines" style="min-height:90px"></textarea>
-              </div>
-            </div>
-          </aside>
-        </div>
-        </div>
-        <!-- 4I: Estudios y Participantes SQLite -->
+        <!-- 4H: Estudios y Participantes SQLite -->
         <div id="view-studies" hidden>
 <div class="ab-grid">
           <section class="card">

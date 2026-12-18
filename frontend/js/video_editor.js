@@ -92,6 +92,8 @@
   };
 
   window.Studio.onEnterCapture = () => {
+    const hint = $('captureEmptyHint');
+    if (hint) hint.hidden = Boolean(state.videoUrl || state.foto || state.files?.video || state.files?.gaze);
     renderTimeline();
     renderListaBloques();
     renderAoiList();
