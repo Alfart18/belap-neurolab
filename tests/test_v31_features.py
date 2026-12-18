@@ -630,6 +630,114 @@ class TestV321StabilizationAndNeuroViews(unittest.TestCase):
             self.assertEqual(len(conn["alpha"]), 12)
             self.assertEqual(len(conn["theta"]), 12)
             self.assertAlmostEqual(conn["global"][0][0], 1.0, places=3)
+            # 6. Mapa topográfico diferencial, carga cognitiva/relajación y estructura ERD/ERS
+            self.assertIn("diff_topomap", adv)
+            self.assertIn("Alpha", adv["diff_topomap"]["grids"])
+            self.assertEqual(len(adv["band_evolution"]["cognitive_load"]), len(evo["times_s"]))
+            self.assertEqual(len(adv["band_evolution"]["relaxation_ratio"]), len(evo["times_s"]))
+            self.assertIn("erd_ers", adv)
+
+
+class TestV33GroupGrandAverageAndFixationLocked(unittest.TestCase):
+    def _write_multimodal_xdf(self, path: Path, seed: int, include_gaze: bool = False):
+        chs = ["AF7", "Fp1", "Fp2", "AF8", "F3", "F4", "P3", "P4", "PO7", "O1", "O2", "PO8"]
+        sf = 256.0
+        dur = 18.0
+        n = int(sf * dur)
+        t = np.arange(n) / sf
+        rng = np.random.default_rng(seed)
+        eeg = rng.normal(0.0, 2.0, size=(n, len(chs)))
+        # COM_A [2..8 s]: fuerte Alpha en F4 (FAA alta) y Beta moderado
+        m_a = (t >= 2.0) & (t <= 8.0)
+        eeg[m_a, chs.index("F4")] += 22.0 * np.sin(2 * np.pi * 10.0 * t[m_a])
+        eeg[m_a, chs.index("F3")] += 7.0 * np.sin(2 * np.pi * 10.0 * t[m_a])
+        # COM_B [10..16 s]: mayor Beta fronto-parietal (Engagement más alto) y FAA menor
+        m_b = (t >= 10.0) & (t <= 16.0)
+        for c in ("F3", "F4", "P3", "P4"):
+            eeg[m_b, chs.index(c)] += 20.0 * np.sin(2 * np.pi * 20.0 * t[m_b])
+        eeg[m_b, chs.index("F3")] += 18.0 * np.sin(2 * np.pi * 10.0 * t[m_b])
+        eeg[m_b, chs.index("F4")] += 8.0 * np.sin(2 * np.pi * 10.0 * t[m_b])
+
+        # Ring 32 Hz (EDA + BVP + ACC)
+        sf_r = 32.0
+        n_r = int(sf_r * dur)
+        tr = np.arange(n_r) / sf_r
+        eda = 3.0 + 0.02 * np.sin(2 * np.pi * 0.04 * tr) + 0.35 * np.exp(-0.5 * ((tr - 5.0) / 0.8) ** 2) + 0.65 * np.exp(-0.5 * ((tr - 13.0) / 0.8) ** 2)
+        bvp = np.sin(2 * np.pi * 1.15 * tr)
+        ring = np.column_stack([eda, bvp, np.zeros(n_r), np.zeros(n_r), np.ones(n_r)])
+
+        w = XDFWriter(path)
+        w.write_stream_header(1, build_stream_header_xml("Bitbrain_Diadem", "EEG", len(chs), sf, "float32", f"eeg_{seed}", "host", chs))
+        w.write_samples(1, "float32", eeg.tolist(), (1000.0 + t).tolist())
+        w.write_stream_footer(1, 1000.0, 1000.0 + float(t[-1]), n, [])
+
+        w.write_stream_header(2, build_stream_header_xml("Bitbrain_Ring", "Ring", 5, sf_r, "float32", f"ring_{seed}", "host", ["EDA_uS", "BVP", "ACC_X", "ACC_Y", "ACC_Z"]))
+        w.write_samples(2, "float32", ring.tolist(), (1000.0 + tr).tolist())
+        w.write_stream_footer(2, 1000.0, 1000.0 + float(tr[-1]), n_r, [])
+
+        mk_t = [1000.2, 1002.0, 1004.0, 1008.0, 1010.0, 1012.0, 1016.0]
+        mk_v = [["WASH_BASE"], ["STIM_START|COM_A"], ["BRAND_ONSET|COM_A"], ["STIM_END|COM_A"], ["STIM_START|COM_B"], ["BRAND_ONSET|COM_B"], ["STIM_END|COM_B"]]
+        w.write_stream_header(3, build_stream_header_xml("NeuroLab_Markers", "Markers", 1, 0.0, "string", f"mk_{seed}", "host", ["Marker"]))
+        w.write_samples(3, "string", mk_v, mk_t)
+        w.write_stream_footer(3, mk_t[0], mk_t[-1], len(mk_t), [])
+
+        if include_gaze:
+            sf_g = 60.0
+            n_g = int(sf_g * dur)
+            tg = np.arange(n_g) / sf_g
+            gx = np.where(tg < 9.0, 0.50, 0.15) + rng.normal(0.0, 0.004, size=n_g)
+            gy = np.where(tg < 9.0, 0.50, 0.20) + rng.normal(0.0, 0.004, size=n_g)
+            garr = np.column_stack([gx, gy, gx, gy, np.full(n_g, 3.4), np.full(n_g, 3.4), np.ones(n_g), np.ones(n_g), tg])
+            w.write_stream_header(4, build_stream_header_xml("TobiiPro_Spark_Gaze", "Gaze", 9, sf_g, "float32", f"gz_{seed}", "host", ["gaze_x_left", "gaze_y_left", "gaze_x_right", "gaze_y_right", "pupil_left", "pupil_right", "validity_left", "validity_right", "device_ts"]))
+            w.write_samples(4, "float32", garr.tolist(), (1000.0 + tg).tolist())
+            w.write_stream_footer(4, 1000.0, 1000.0 + float(tg[-1]), n_g, [])
+
+        w.close()
+
+    def test_group_analysis_grand_average_stats_and_exports(self):
+        from backend.group_analysis import analizar_grupo_xdf, exportar_grupo_r_spss
+
+        with tempfile.TemporaryDirectory(prefix="belap_v33_grp_") as td:
+            td_p = Path(td)
+            files = []
+            for idx, pid in enumerate(("P001", "P002", "P003"), start=1):
+                fp = td_p / f"sub-{pid}_ses-S001_task-Marcas_run-001.xdf"
+                self._write_multimodal_xdf(fp, seed=100 + idx)
+                files.append(fp)
+
+            res = analizar_grupo_xdf(files, window_s=2.0, step_s=0.5)
+            self.assertEqual(res["meta"]["n_participants"], 3)
+            self.assertEqual(set(res["meta"]["commercial_ids"]), {"COM_A", "COM_B"})
+            self.assertEqual(res["grand_average"]["COM_A"]["n_participants"], 3)
+            self.assertGreater(len(res["comparisons"]), 0)
+            # Verificar prueba t-pareada exacta y p-valor válido
+            faa_cmp = [c for c in res["comparisons"] if "FAA" in c["metrica"]][0]
+            self.assertEqual(faa_cmp["test"], "t-pareada")
+            self.assertIsNotNone(faa_cmp["p_value"])
+            self.assertLess(faa_cmp["p_value"], 0.05)
+
+            csv_p, xl_p = exportar_grupo_r_spss(res, td_p / "out")
+            self.assertTrue(csv_p.is_file())
+            self.assertTrue(xl_p.is_file())
+
+    def test_fixation_locked_gaze_eeg_ring_and_ring_phasic_hr(self):
+        from backend.fixation_locked import analizar_fusion_fixation_locked
+        from backend.ring_analysis import ejecutar_pipeline_ring
+
+        with tempfile.TemporaryDirectory(prefix="belap_v33_fl_") as td:
+            fp = Path(td) / "sub-P010_ses-S001_task-Fusion_run-001.xdf"
+            self._write_multimodal_xdf(fp, seed=55, include_gaze=True)
+
+            fl = analizar_fusion_fixation_locked(fp)
+            self.assertTrue(fl["available"])
+            self.assertGreaterEqual(fl["n_fixations"], 2)
+            aoi_names = {r["AOI"] for r in fl["by_aoi"]}
+            self.assertIn("Centro (Foco / Logo)", aoi_names)
+
+            ring_r = ejecutar_pipeline_ring(fp)
+            self.assertIn("phasic_hr", ring_r["bvp"])
+            self.assertGreater(ring_r["bvp"]["phasic_hr"]["n_events"], 0)
+            self.assertGreater(len(ring_r["eda"]["density"]["bins_s"]), 0)
 
 
 if __name__ == "__main__":

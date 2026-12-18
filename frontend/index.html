@@ -524,6 +524,7 @@
             <button type="button" data-atab="prep">Eye Tracking: Carga</button>
             <button type="button" data-atab="capture">Eye Tracking: ROI/AOI</button>
             <button type="button" data-atab="studio" id="navStudio" disabled>Resultados y Mapas</button>
+            <button type="button" data-atab="group">Grupal (Grand Average)</button>
             <button type="button" data-atab="batch">Lotes</button>
             <button type="button" data-atab="studies">Estudios SQLite</button>
           </div>
@@ -612,7 +613,8 @@
                 <button type="button" data-eegtab="topomap">Mapa Cerebral 2D y Lóbulos</button>
                 <button type="button" data-eegtab="spectro">Espectrograma y Bandas (t)</button>
                 <button type="button" data-eegtab="connect">Conectividad</button>
-                <button type="button" data-eegtab="erp">ERP (N200/P300)</button>
+                <button type="button" data-eegtab="fixlocked">Fusión Ojo-Cerebro</button>
+                <button type="button" data-eegtab="erp">ERP (N200/P300/LPP)</button>
                 <button type="button" data-eegtab="timeline">Evolución Comerciales</button>
                 <button type="button" data-eegtab="signal">Señal Limpia</button>
                 <button type="button" data-eegtab="bands">Tablas de Bandas</button>
@@ -663,6 +665,15 @@
                     <div id="eegLobeRadarPlot" style="width:100%;min-height:390px"></div>
                   </div>
                 </div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head">
+                    <div>
+                      <h3>Mapa Topográfico Diferencial (Estímulo − Baseline)</h3>
+                      <span class="muted" id="topoDiffSubtitle">Cambio espacial por electrodo (rojo = aumento, azul = supresión)</span>
+                    </div>
+                  </div>
+                  <div id="eegDiffTopomapPlot" style="width:100%;min-height:380px"></div>
+                </div>
                 <div class="card">
                   <div class="card-head">
                     <h3>Composición de Ondas por Electrodo (Delta · Theta · Alpha · Beta · 100%)</h3>
@@ -697,6 +708,26 @@
                   </div>
                   <div id="eegBandEvoPlot" style="width:100%;min-height:310px"></div>
                 </div>
+                <div class="ab-grid" style="margin-top:14px">
+                  <div class="card">
+                    <div class="card-head">
+                      <div>
+                        <h3>Carga Cognitiva (θ/α) y Relajación (α/β)</h3>
+                        <span class="muted">Índices fisiológicos continuos a lo largo de la sesión</span>
+                      </div>
+                    </div>
+                    <div id="eegCogLoadPlot" style="width:100%;min-height:300px"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-head">
+                      <div>
+                        <h3>ERD / ERS (%) Ligado a Eventos</h3>
+                        <span class="muted" id="eegErdSubtitle">Cambio porcentual de Alpha y Theta (−1 s a +4 s respecto a eventos)</span>
+                      </div>
+                    </div>
+                    <div id="eegErdPlot" style="width:100%;min-height:300px"></div>
+                  </div>
+                </div>
               </div>
 
               <div id="eeg-pane-connect" class="eeg-pane" hidden>
@@ -713,6 +744,24 @@
                     </select>
                   </div>
                   <div id="eegConnectPlot" style="width:100%;min-height:480px"></div>
+                </div>
+              </div>
+
+              <div id="eeg-pane-fixlocked" class="eeg-pane" hidden>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head">
+                    <div>
+                      <h3>Fusión Fixation-Locked (Tobii Ojo + EEG + Bitbrain Ring por AOI)</h3>
+                      <span class="muted">Respuesta cerebral (FAA, Engagement, Theta) y electrodérmica (SCR) en los instantes en que la mirada fija cada área</span>
+                    </div>
+                    <button type="button" class="btn-sm btn-primary" id="eegFixRunBtn">Recalcular Fusión</button>
+                  </div>
+                  <div id="eegFixStatus" class="status-bar" style="margin:0 0 12px">Analizando fijaciones oculares sincronizadas con EEG y Ring...</div>
+                  <div id="eegFixPlot" style="width:100%;min-height:340px"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Resumen Multimodal por Área de Interés (AOI)</h3></div>
+                  <div class="table-wrap" id="eegFixTableWrap"></div>
                 </div>
               </div>
 
@@ -843,6 +892,27 @@
                 <div class="card">
                   <div class="card-head"><h3>Acelerómetro 3 ejes (Artefactos de mano)</h3></div>
                   <div id="ringAccPlot" style="width:100%;min-height:280px"></div>
+                </div>
+              </div>
+
+              <div class="ab-grid">
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Respuesta Cardíaca Fásica (Δ HR · −2 s a +6 s)</h3>
+                      <span class="muted" id="ringPhasicHrSub">Desaceleración orientadora vs. activación post-estímulo</span>
+                    </div>
+                  </div>
+                  <div id="ringPhasicHrPlot" style="width:100%;min-height:270px"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Densidad de Picos SCR por Escena (ventanas de 5 s)</h3>
+                      <span class="muted">Momentos de mayor activación electrodérmica válida</span>
+                    </div>
+                  </div>
+                  <div id="ringScrDensityPlot" style="width:100%;min-height:270px"></div>
                 </div>
               </div>
 
@@ -1292,6 +1362,73 @@
           </div>
         </div>
 
+        <!-- 4G-BIS: Consolidador Multi-Participante (Grand Average + Estadística A vs B) -->
+        <div id="view-group" hidden>
+          <div class="eeg-grid">
+            <aside class="card">
+              <div class="card-head">
+                <h3>Consolidador Grupal (N sujetos)</h3>
+                <button type="button" class="btn-sm" id="grpRefreshBtn">Actualizar</button>
+              </div>
+              <p class="muted" style="margin:0 0 8px">Selecciona las grabaciones <code>.xdf</code> de los participantes para alinearlas en <code>t = 0</code>, calcular el <strong>Grand Average (Media ± SEM)</strong> y comparar comerciales.</p>
+              <div class="row" style="margin-bottom:8px">
+                <button type="button" class="btn-sm" id="grpSelectAllBtn">Todas</button>
+                <button type="button" class="btn-sm" id="grpSelectNoneBtn">Ninguna</button>
+              </div>
+              <div id="grpFileChecklist" class="aoi-list" style="max-height:240px;margin-bottom:10px"></div>
+              <div class="param-grid">
+                <div><label class="field-lbl">Ventana (s)</label><input type="number" id="grpWinIn" value="2.0" min="0.5" max="10" step="0.5"></div>
+                <div><label class="field-lbl">Paso (s)</label><input type="number" id="grpStepIn" value="0.5" min="0.25" max="5" step="0.25"></div>
+              </div>
+              <button type="button" id="grpRunBtn" class="btn-primary" style="width:100%;margin-top:12px;padding:9px">Calcular Grand Average y Estadística</button>
+              <div class="row" style="margin-top:8px">
+                <a id="grpCsvLink" class="btn btn-sm" href="#" download style="flex:1" hidden>CSV (R/SPSS)</a>
+                <a id="grpXlsxLink" class="btn btn-sm" href="#" download style="flex:1" hidden>Excel (.xlsx)</a>
+              </div>
+              <div id="grpStatus" class="status-bar" style="margin-top:10px">Marca 1 o más archivos .xdf para consolidar el estudio grupal.</div>
+            </aside>
+
+            <section style="min-width:0">
+              <div id="grpEmpty" class="card empty-state">
+                Selecciona grabaciones <code>.xdf</code> en el panel lateral para generar:<br>
+                <strong>Curvas Grand Average (Media ± SEM)</strong> por comercial · <strong>Pruebas t pareadas / Welch + Cohen's d</strong> (Comercial A vs B) · <strong>Tabla Maestra unificada</strong> lista para R, SPSS o JASP.
+              </div>
+              <div id="grpResultsWrap" hidden>
+                <div id="grpKpiStrip" class="kpi-strip"></div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-head">
+                    <div>
+                      <h3>Curva Grupal Grand Average (Media ± SEM) alineada a t = 0</h3>
+                      <span class="muted">Superposición de todos los comerciales con banda de error estándar entre participantes</span>
+                    </div>
+                    <select id="grpMetricSel" style="width:auto;padding:4px 8px">
+                      <option value="faa_F4_F3" selected>Asimetría Alfa Frontal (FAA)</option>
+                      <option value="engagement">Engagement β/(α+θ)</option>
+                      <option value="frontal_theta_rel_pct">Theta Frontal (%)</option>
+                      <option value="scr_phasic_uS">Ring SCR fásica (µS)</option>
+                    </select>
+                  </div>
+                  <div id="grpGrandAvgPlot" style="width:100%;min-height:390px"></div>
+                </div>
+                <div class="ab-grid">
+                  <div class="card">
+                    <div class="card-head"><h3>Comparación Media por Comercial (± SEM)</h3></div>
+                    <div id="grpBarPlot" style="width:100%;min-height:310px"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-head"><h3>Estadística Inferencial (Comercial A vs B)</h3></div>
+                    <div class="table-wrap" id="grpStatsTableWrap"></div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Resumen por Participante y Comercial (Demográficos + Biomarcadores)</h3></div>
+                  <div class="table-wrap" id="grpPartTableWrap"></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
         <!-- 4H: Estudios y Participantes SQLite -->
         <div id="view-studies" hidden>
 <div class="ab-grid">
@@ -1602,6 +1739,7 @@
 <script src="js/video_editor.js"></script>
 <script src="js/heatmap_canvas.js"></script>
 <script src="js/studio_report.js"></script>
+<script src="js/group_module.js"></script>
 <script src="js/batch.js"></script>
 </body>
 </html>

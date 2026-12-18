@@ -77,9 +77,11 @@ def _compute_advanced_neuro_views(
     channels: list[str],
     good_idx: list[int],
     bandas_por_canal: list[dict],
+    eventos: list[dict] | None = None,
 ) -> dict:
     """Calcula visualizaciones cerebrales avanzadas: Espectrograma STFT, Evolución de Bandas,
-    Mapa Topográfico 2D (IDW), Perfil por Lóbulos y Matriz de Conectividad Inter-Canal."""
+    Carga Cognitiva/Relajación, Mapa Topográfico 2D y Diferencial (Estímulo−Baseline),
+    ERD/ERS ligado a eventos, Perfil por Lóbulos y Matriz de Conectividad Inter-Canal."""
     n_ch, n_t = data_r.shape
     g_idx = good_idx if good_idx else list(range(n_ch))
 
@@ -107,8 +109,16 @@ def _compute_advanced_neuro_views(
     stft_times: list[float] = []
     stft_z_by_region: dict[str, list[list[float]]] = {k: [] for k in lobe_indices}
     band_evo: dict[str, list[float]] = {b[0]: [] for b in BANDAS_EEG}
+    cog_load_series: list[float] = []
+    relax_series: list[float] = []
+
+    frontal_idx = lobe_indices.get("Frontal") or g_idx
+    parietal_idx = lobe_indices.get("Parietal") or lobe_indices.get("Occipital") or g_idx
 
     if n_t >= n_win and len(f_stft):
+        m_th = (f_stft >= 4.0) & (f_stft < 8.0)
+        m_al = (f_stft >= 8.0) & (f_stft < 13.0)
+        m_be = (f_stft >= 13.0) & (f_stft < 30.0)
         starts = list(range(0, n_t - n_win + 1, step))
         for st in starts:
             seg = data_r[:, st : st + n_win]
@@ -130,6 +140,16 @@ def _compute_advanced_neuro_views(
             for bname, f0, f1 in BANDAS_EEG:
                 bm = (f_stft >= f0) & (f_stft < f1)
                 band_evo[bname].append(round(float(np.sum(glob_p[bm]) / tot_p * 100.0), 2) if bm.any() else 0.0)
+
+            # Carga cognitiva (Theta Frontal / Alpha Parietal) y Relajación (Alpha / Beta)
+            fr_p = np.mean(p_sub[frontal_idx], axis=0)
+            pa_p = np.mean(p_sub[parietal_idx], axis=0)
+            th_fr = float(np.sum(fr_p[m_th])) if m_th.any() else 0.0
+            al_pa = float(np.sum(pa_p[m_al])) if m_al.any() else 1e-6
+            al_gl = float(np.sum(glob_p[m_al])) if m_al.any() else 0.0
+            be_gl = float(np.sum(glob_p[m_be])) if m_be.any() else 1e-6
+            cog_load_series.append(round(th_fr / max(al_pa, 1e-6), 3))
+            relax_series.append(round(al_gl / max(be_gl, 1e-6), 3))
 
         # Transponer matrices a [n_freqs][n_times] para Plotly Heatmap
         stft_z_t = {}
@@ -226,6 +246,108 @@ def _compute_advanced_neuro_views(
     conn_alpha = _corr_matrix(_zero_phase_bandpass_notch(seg_conn, sfreq, 8.0, 13.0, 0.0))
     conn_theta = _corr_matrix(_zero_phase_bandpass_notch(seg_conn, sfreq, 4.0, 8.0, 0.0))
 
+    # 5. Mapa Topográfico Diferencial (Estímulo − Baseline, o 2ª Mitad − 1ª Mitad si no hay marcadores)
+    evs = eventos or []
+    dur_total_s = n_t / max(sfreq, 1.0)
+    base_evs = [e for e in evs if any(k in e["label"].upper() for k in ("WASH", "BASE", "REST", "NEUT"))]
+    stim_evs = [e for e in evs if "STIM_START" in e["label"].upper() or "BRAND" in e["label"].upper()]
+    diff_label = "2ª Mitad − 1ª Mitad (sin marcador Baseline)"
+    seg_a = data_r[:, : max(16, n_t // 2)]
+    seg_b = data_r[:, max(16, n_t // 2) :]
+    if base_evs and stim_evs:
+        b0 = int(round(base_evs[0]["onset_s"] * sfreq))
+        b1 = min(n_t, b0 + int(round(6.0 * sfreq)))
+        s0 = int(round(stim_evs[0]["onset_s"] * sfreq))
+        s1 = min(n_t, s0 + int(round(10.0 * sfreq)))
+        if (b1 - b0) >= int(round(1.5 * sfreq)) and (s1 - s0) >= int(round(1.5 * sfreq)):
+            seg_a = data_r[:, b0:b1]
+            seg_b = data_r[:, s0:s1]
+            diff_label = f"Estímulo ({stim_evs[0]['label'][:20]}) − Baseline ({base_evs[0]['label'][:18]})"
+
+    diff_grids: dict[str, list[list[float | None]]] = {}
+    diff_elecs: list[dict] = []
+    if len(topo_electrodes) >= 3 and seg_a.shape[1] >= 32 and seg_b.shape[1] >= 32:
+        fa, pa = _welch_psd(seg_a, sfreq, 0.5, 30.0)
+        fb, pb = _welch_psd(seg_b, sfreq, 0.5, 30.0)
+        if fa.size and fb.size:
+            ch_idx_map = {c.lower(): idx for idx, c in enumerate(channels)}
+            pa_rel = pa / np.maximum(np.sum(pa, axis=1, keepdims=True), 1e-12) * 100.0
+            pb_rel = pb / np.maximum(np.sum(pb, axis=1, keepdims=True), 1e-12) * 100.0
+            for e in topo_electrodes:
+                ci = ch_idx_map.get(e["label"].lower())
+                if ci is None:
+                    continue
+                d_row = {"label": e["label"], "x": e["x"], "y": e["y"], "status": e["status"]}
+                vals_a = {}
+                vals_b = {}
+                for bname, f0, f1 in BANDAS_EEG:
+                    ma = (fa >= f0) & (fa < f1)
+                    mb = (fb >= f0) & (fb < f1)
+                    va = float(np.sum(pa_rel[ci, ma])) if ma.any() else 0.0
+                    vb = float(np.sum(pb_rel[ci, mb])) if mb.any() else 0.0
+                    vals_a[bname] = va
+                    vals_b[bname] = vb
+                    d_row[bname] = round(vb - va, 2)
+                eng_a = vals_a["Beta"] / max(vals_a["Alpha"] + vals_a["Theta"], 1e-3)
+                eng_b = vals_b["Beta"] / max(vals_b["Alpha"] + vals_b["Theta"], 1e-3)
+                d_row["Engagement"] = round(eng_b - eng_a, 3)
+                diff_elecs.append(d_row)
+
+            if len(diff_elecs) >= 3:
+                ex_d = np.array([e["x"] for e in diff_elecs], dtype=np.float64)
+                ey_d = np.array([e["y"] for e in diff_elecs], dtype=np.float64)
+                dx_d = GX[:, :, None] - ex_d[None, None, :]
+                dy_d = GY[:, :, None] - ey_d[None, None, :]
+                w_d = 1.0 / ((dx_d * dx_d + dy_d * dy_d + 0.018) ** 1.35)
+                w_d_sum = np.sum(w_d, axis=2)
+                for metric in ("Delta", "Theta", "Alpha", "Beta", "Engagement"):
+                    v_d = np.array([e[metric] for e in diff_elecs], dtype=np.float64)
+                    z_d = np.sum(w_d * v_d[None, None, :], axis=2) / w_d_sum
+                    diff_grids[metric] = [
+                        [round(float(z_d[yi, xi]), 2) if inside[yi, xi] else None for xi in range(grid_n)]
+                        for yi in range(grid_n)
+                    ]
+
+    # 6. ERD / ERS (%) ligado a eventos (Alpha 8-13 Hz y Theta 4-8 Hz, ventana [-1.0 s, +4.0 s])
+    erd_times = [round(-1.0 + 0.25 * k, 2) for k in range(21)]  # -1.00 a +4.00 s
+    erd_alpha: list[float] = []
+    erd_theta: list[float] = []
+    erd_event_count = 0
+    erd_target_evs = [e for e in evs if any(k in e["label"].upper() for k in ("BRAND", "LOGO", "CTA", "STIM_START"))] or evs
+    if erd_target_evs and dur_total_s >= 3.0:
+        sig_al = _zero_phase_bandpass_notch(data_r[g_idx], sfreq, 8.0, 13.0, 0.0) ** 2
+        sig_th = _zero_phase_bandpass_notch(data_r[g_idx], sfreq, 4.0, 8.0, 0.0) ** 2
+        env_al = np.mean(sig_al, axis=0)
+        env_th = np.mean(sig_th, axis=0)
+        ep_al = []
+        ep_th = []
+        win_half = max(4, int(round(0.25 * sfreq)))
+        for ev in erd_target_evs[:30]:
+            c_idx = int(round(ev["onset_s"] * sfreq))
+            b_start = c_idx - int(round(1.0 * sfreq))
+            b_end = c_idx
+            e_end = c_idx + int(round(4.0 * sfreq))
+            if b_start < 0 or e_end >= n_t:
+                continue
+            ref_al = float(np.mean(env_al[b_start:b_end])) or 1e-9
+            ref_th = float(np.mean(env_th[b_start:b_end])) or 1e-9
+            row_a = []
+            row_t = []
+            for dt_s in erd_times:
+                ci = c_idx + int(round(dt_s * sfreq))
+                i0 = max(0, ci - win_half)
+                i1 = min(n_t, ci + win_half)
+                val_a = float(np.mean(env_al[i0:i1]))
+                val_t = float(np.mean(env_th[i0:i1]))
+                row_a.append((val_a - ref_al) / ref_al * 100.0)
+                row_t.append((val_t - ref_th) / ref_th * 100.0)
+            ep_al.append(row_a)
+            ep_th.append(row_t)
+        if ep_al:
+            erd_event_count = len(ep_al)
+            erd_alpha = [round(float(v), 2) for v in np.mean(np.asarray(ep_al), axis=0)]
+            erd_theta = [round(float(v), 2) for v in np.mean(np.asarray(ep_th), axis=0)]
+
     return {
         "spectrogram": {
             "times_s": stft_times,
@@ -236,12 +358,27 @@ def _compute_advanced_neuro_views(
         "band_evolution": {
             "times_s": stft_times,
             "series": band_evo,
+            "cognitive_load": cog_load_series,
+            "relaxation_ratio": relax_series,
         },
         "topomap": {
             "gx": [round(float(v), 3) for v in gx],
             "gy": [round(float(v), 3) for v in gy],
             "electrodes": topo_electrodes,
             "grids": topo_grids,
+        },
+        "diff_topomap": {
+            "label": diff_label,
+            "gx": [round(float(v), 3) for v in gx],
+            "gy": [round(float(v), 3) for v in gy],
+            "electrodes": diff_elecs,
+            "grids": diff_grids,
+        },
+        "erd_ers": {
+            "times_s": erd_times,
+            "alpha_pct": erd_alpha,
+            "theta_pct": erd_theta,
+            "n_events": erd_event_count,
         },
         "lobe_profile": lobe_profile,
         "connectivity": {
@@ -673,6 +810,7 @@ def ejecutar_pipeline_eeg(
 
     m_n2 = (times_ms >= 200.0) & (times_ms <= 350.0)
     m_p3 = (times_ms >= 300.0) & (times_ms <= 600.0)
+    m_lpp = (times_ms >= 400.0) & (times_ms <= 800.0)
 
     erp_conditions = []
     for pat in erp_patterns:
@@ -703,6 +841,7 @@ def ejecutar_pipeline_eeg(
 
         n2_seg = curve_n2[m_n2]
         p3_seg = curve_p3[m_p3]
+        lpp_seg = curve_p3[m_lpp]
         n2_lat = float(times_ms[m_n2][int(np.argmin(n2_seg))])
         p3_lat = float(times_ms[m_p3][int(np.argmax(p3_seg))])
 
@@ -714,6 +853,7 @@ def ejecutar_pipeline_eeg(
             "N200_Lat_ms": round(n2_lat, 1),
             "P300_Amp_uV": round(float(np.mean(p3_seg)), 2),
             "P300_Lat_ms": round(p3_lat, 1),
+            "LPP_Amp_uV": round(float(np.mean(lpp_seg)), 2) if lpp_seg.size else 0.0,
             "curve_n200": [round(float(v), 3) for v in curve_n2],
             "curve_p300": [round(float(v), 3) for v in curve_p3],
         })
@@ -730,7 +870,7 @@ def ejecutar_pipeline_eeg(
         ],
     }
 
-    advanced_views = _compute_advanced_neuro_views(data_r, sfreq_eff, channels, good_idx, bandas_por_canal)
+    advanced_views = _compute_advanced_neuro_views(data_r, sfreq_eff, channels, good_idx, bandas_por_canal, eventos=eventos)
 
     return {
         "meta": {

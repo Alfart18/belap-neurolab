@@ -197,6 +197,49 @@
     } else {
       $('ringAccPlot').innerHTML = '<div class="empty-state">Este stream no incluye canales de acelerómetro 3 ejes.</div>';
     }
+
+    // Gráfico Respuesta Cardíaca Fásica (Δ HR bpm -2 s a +6 s)
+    const phr = res.bvp?.phasic_hr;
+    if ($('ringPhasicHrPlot')) {
+      if (phr && phr.delta_bpm?.length) {
+        if ($('ringPhasicHrSub')) {
+          $('ringPhasicHrSub').textContent = `Promedio de ${phr.n_events} evento(s) · Negativo = desaceleración orientadora · Positivo = activación`;
+        }
+        Plotly.newPlot('ringPhasicHrPlot', [{
+          x: phr.times_s, y: phr.delta_bpm, mode: 'lines+markers', name: 'Δ HR (bpm)',
+          line: { color: '#0f52ba', width: 2.2 }, marker: { size: 5 },
+          fill: 'tozeroy', fillcolor: 'rgba(15, 82, 186, 0.10)',
+        }], {
+          ...thPlot.base,
+          height: 270, margin: { t: 22, b: 44, l: 56, r: 16 },
+          xaxis: { title: 'Tiempo respecto al evento (s)', gridcolor: thPlot.gridcolor },
+          yaxis: { title: 'Δ HR respecto a pre-evento (bpm)', gridcolor: thPlot.gridcolor, zeroline: true, zerolinecolor: thPlot.zerolinecolor },
+          shapes: [{ type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: '#dc2626', dash: 'dash', width: 1.3 } }],
+        }, PLOT_CFG);
+      } else {
+        $('ringPhasicHrPlot').innerHTML = '<div class="empty-state">Se requieren marcadores de eventos y latidos BVP válidos (−2 s a +6 s) para calcular la respuesta cardíaca fásica.</div>';
+      }
+    }
+
+    // Gráfico Densidad de Picos SCR por ventana de 5 s
+    const dens = res.eda?.density;
+    if ($('ringScrDensityPlot')) {
+      if (dens && dens.bins_s?.length) {
+        Plotly.newPlot('ringScrDensityPlot', [{
+          type: 'bar', x: dens.bins_s, y: dens.counts, name: 'Picos SCR válidos',
+          marker: { color: '#15803d' },
+          customdata: dens.amp_sum_uS,
+          hovertemplate: '<b>%{x}</b><br>Picos SCR: %{y}<br>Amplitud acum.: %{customdata} µS<extra></extra>',
+        }], {
+          ...thPlot.base,
+          height: 270, margin: { t: 22, b: 50, l: 54, r: 16 },
+          xaxis: { title: 'Ventana de sesión', gridcolor: thPlot.gridcolor },
+          yaxis: { title: 'Nº de picos SCR válidos', dtick: 1, gridcolor: thPlot.gridcolor },
+        }, PLOT_CFG);
+      } else {
+        $('ringScrDensityPlot').innerHTML = '<div class="empty-state">Sin datos EDA para densidad de picos SCR.</div>';
+      }
+    }
   }
 
   window.addEventListener('belap:themechange', () => {

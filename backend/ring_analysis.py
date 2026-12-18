@@ -374,6 +374,41 @@ def ejecutar_pipeline_ring(
                 "HR_media_0_5s_bpm": round(float(np.mean(hr_w)), 1) if hr_w else None,
             })
 
+    # Respuesta Cardíaca Fásica post-estímulo (Δ HR en bpm de -2 s a +6 s respecto a eventos)
+    phasic_hr_times = [round(-2.0 + 0.5 * k, 1) for k in range(17)]
+    phasic_hr_delta: list[float] = []
+    phasic_hr_n = 0
+    if bvp_res is not None and bvp_res.get("beats") and eventos:
+        bt_t = np.array([b["t_s"] for b in bvp_res["beats"]], dtype=np.float64)
+        bt_hr = np.array([b["hr_bpm"] for b in bvp_res["beats"]], dtype=np.float64)
+        if len(bt_t) >= 4:
+            curves = []
+            for ev in eventos[:30]:
+                on = ev["onset_s"]
+                if on - 2.0 < bt_t[0] or on + 6.0 > bt_t[-1]:
+                    continue
+                grid_t = on + np.array(phasic_hr_times, dtype=np.float64)
+                interp_hr = np.interp(grid_t, bt_t, bt_hr)
+                base_hr = float(np.mean(interp_hr[:5]))  # [-2.0 .. 0.0 s]
+                curves.append(interp_hr - base_hr)
+            if curves:
+                phasic_hr_n = len(curves)
+                phasic_hr_delta = [round(float(v), 2) for v in np.mean(np.asarray(curves), axis=0)]
+
+    # Densidad de picos SCR válidos por ventana de 5 s
+    scr_density = {"bins_s": [], "counts": [], "amp_sum_uS": []}
+    if eda_res is not None and dur > 0:
+        bin_w = 5.0
+        n_bins = max(1, int(np.ceil(dur / bin_w)))
+        valid_pks = [p for p in eda_res["peaks"] if not p["artefacto_movimiento"]]
+        for bi in range(n_bins):
+            t0_b = bi * bin_w
+            t1_b = (bi + 1) * bin_w
+            in_b = [p for p in valid_pks if t0_b <= p["peak_s"] < t1_b]
+            scr_density["bins_s"].append(f"{int(t0_b)}–{int(t1_b)} s")
+            scr_density["counts"].append(len(in_b))
+            scr_density["amp_sum_uS"].append(round(sum(p["amplitude_uS"] for p in in_b), 4))
+
     # Submuestreo ligero para gráficos interactivos
     step = max(1, len(t_rel) // 1600)
     t_plot = [round(float(v), 3) for v in t_rel[::step]]
@@ -399,12 +434,18 @@ def ejecutar_pipeline_ring(
             "eda_clean": [round(float(v), 4) for v in eda_res["eda_clean"][::step]],
             "scl": [round(float(v), 4) for v in eda_res["scl"][::step]],
             "scr": [round(float(v), 4) for v in eda_res["scr"][::step]],
+            "density": scr_density,
         } if eda_res is not None else None,
         "bvp": {
             "summary": bvp_res["summary"],
             "beats": bvp_res["beats"][:400],
             "t": t_plot,
             "bvp_clean": [round(float(v), 4) for v in bvp_res["bvp_clean"][::step]],
+            "phasic_hr": {
+                "times_s": phasic_hr_times,
+                "delta_bpm": phasic_hr_delta,
+                "n_events": phasic_hr_n,
+            },
         } if bvp_res is not None else None,
         "acc": {
             "available": acc_res["available"],

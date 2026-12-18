@@ -40,6 +40,8 @@ from .multimodal_timeline import (
     exportar_timeline_csv,
     exportar_timeline_excel,
 )
+from .group_analysis import analizar_grupo_xdf, exportar_grupo_r_spss
+from .fixation_locked import analizar_fusion_fixation_locked
 from .parser import cargar, extraer_preview, leer_metadatos
 from .repository import ResearchRepository
 from .ring_analysis import ejecutar_pipeline_ring, exportar_ring_excel
@@ -494,6 +496,56 @@ def iniciar_servidor(
                     tl["csv_url"] = f"api/eeg/exports/{csv_path.name}"
                     tl["excel_url"] = f"api/eeg/exports/{xl_path.name}"
                     return self.json_resp(tl)
+
+            # ---- Análisis Grupal Multi-Participante (Grand Average + Estadística A vs B) ----
+            if p == ["api", "group", "analyze"] and self.command == "POST":
+                req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fnames = [str(f).strip() for f in (req.get("file_names") or []) if str(f).strip()]
+                targets = []
+                for fn in fnames:
+                    tpath = (recorder.recordings_dir / fn).resolve()
+                    if recorder.recordings_dir in tpath.parents and tpath.is_file():
+                        targets.append(tpath)
+                if not targets:
+                    raise ValueError("No se encontraron grabaciones XDF válidas para consolidar.")
+                res_g = analizar_grupo_xdf(
+                    targets,
+                    repo=repo,
+                    window_s=float(req.get("window_s", 2.0)),
+                    step_s=float(req.get("step_s", 0.5)),
+                    l_freq=float(req.get("l_freq", 0.1)),
+                    h_freq=float(req.get("h_freq", 30.0)),
+                    notch_hz=float(req.get("notch_hz", 60.0)),
+                    resample_hz=float(req.get("resample_hz", 128.0)),
+                    avg_ref=bool(req.get("avg_ref", True)),
+                )
+                csv_p, xl_p = exportar_grupo_r_spss(res_g, eeg_export_dir)
+                res_g.pop("_master_rows", None)
+                res_g["csv_url"] = f"api/eeg/exports/{csv_p.name}"
+                res_g["excel_url"] = f"api/eeg/exports/{xl_p.name}"
+                return self.json_resp(res_g)
+
+            # ---- Fusión Fixation-Locked (Tobii Gaze + EEG + Bitbrain Ring por AOI) ----
+            if p == ["api", "fusion", "fixation-locked"] and self.command == "POST":
+                req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                source = req.get("source", "recording")
+                fname = str(req.get("file_name") or "")
+                if source == "upload":
+                    target = (eeg_uploads / fname).resolve()
+                    if eeg_uploads not in target.parents or not target.is_file():
+                        raise ValueError("Archivo XDF subido no encontrado.")
+                else:
+                    target = (recorder.recordings_dir / fname).resolve()
+                    if recorder.recordings_dir not in target.parents or not target.is_file():
+                        raise ValueError(f"Grabación XDF no encontrada: {fname}")
+                res_fl = analizar_fusion_fixation_locked(
+                    target,
+                    aois=req.get("aois"),
+                    l_freq=float(req.get("l_freq", 0.5)),
+                    h_freq=float(req.get("h_freq", 30.0)),
+                    notch_hz=float(req.get("notch_hz", 60.0)),
+                )
+                return self.json_resp(res_fl)
 
             # ---- Experimentos ----
             if len(p) >= 3 and p[0] == "api" and p[1] == "experiments":

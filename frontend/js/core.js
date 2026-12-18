@@ -149,6 +149,7 @@ const ANALYSIS_SUBVIEWS = {
   prep: 'view-prep',
   capture: 'view-capture',
   studio: 'view-studio',
+  group: 'view-group',
   batch: 'view-batch',
   studies: 'view-studies',
 };
@@ -189,6 +190,7 @@ function switchAnalysisTab(tabName) {
   if (tabName === 'ring' && window.Studio.onEnterRing) window.Studio.onEnterRing();
   if (tabName === 'capture' && window.Studio.onEnterCapture) window.Studio.onEnterCapture();
   if (tabName === 'studio' && window.Studio.onEnterStudio) window.Studio.onEnterStudio();
+  if (tabName === 'group' && window.Studio.onEnterGroup) window.Studio.onEnterGroup();
   if (tabName === 'studies' && window.Studio.onEnterStudies) window.Studio.onEnterStudies();
 }
 window.Studio.switchAnalysisTab = switchAnalysisTab;

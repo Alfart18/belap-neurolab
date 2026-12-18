@@ -126,6 +126,7 @@
       const res = await (await api('api/eeg/analyze', 'POST', JSON.stringify(payload))).json();
       lastResult = res;
       lastTimeline = null;
+      lastFixLocked = null;
 
       $('eegEmpty').hidden = true;
       $('eegResultsWrap').hidden = false;
@@ -220,7 +221,7 @@
       $('eegCondPsdWrap').innerHTML = renderTableHtml(colsCond, res.psd?.by_condition || []);
     }
 
-    // Tabla de métricas ERP N200 y P300
+    // Tabla de métricas ERP N200, P300 y LPP
     const colsErp = [
       { key: 'condicion', label: 'Condición / Patrón' },
       { key: 'n_ensayos', label: 'Ensayos válidos' },
@@ -229,6 +230,7 @@
       { key: 'N200_Lat_ms', label: 'N200 Lat (ms)' },
       { key: 'P300_Amp_uV', label: 'P300 Amp (µV)' },
       { key: 'P300_Lat_ms', label: 'P300 Lat (ms)' },
+      { key: 'LPP_Amp_uV', label: 'LPP 400–800 (µV)' },
     ];
     $('eegErpTableWrap').innerHTML = renderTableHtml(colsErp, res.erp?.conditions || []);
 
@@ -405,6 +407,59 @@
       $('eegLobeRadarPlot').innerHTML = '<div class="empty-state">Sin datos suficientes por lóbulos cerebrales.</div>';
     }
 
+    // Mapa Topográfico Diferencial (Estímulo − Baseline)
+    const dtopo = adv.diff_topomap || {};
+    const dgrid = dtopo.grids?.[metric];
+    const delecs = dtopo.electrodes || [];
+    if ($('topoDiffSubtitle') && dtopo.label) {
+      $('topoDiffSubtitle').textContent = `${dtopo.label} · Banda: ${metric} (rojo = aumento, azul = supresión)`;
+    }
+    if ($('eegDiffTopomapPlot')) {
+      if (dgrid && dgrid.length && delecs.length >= 3) {
+        const flatV = dgrid.flat().filter(v => v !== null && Number.isFinite(v));
+        const maxAbs = Math.max(0.5, ...flatV.map(v => Math.abs(v)));
+        const headLineColor = thPlot.isDark ? '#CBD5E1' : '#334155';
+        const dShapes = [
+          { type: 'circle', xref: 'x', yref: 'y', x0: -1.0, y0: -1.0, x1: 1.0, y1: 1.0, line: { color: headLineColor, width: 2.2 } },
+          { type: 'path', xref: 'x', yref: 'y', path: 'M -0.11 0.99 L 0 1.13 L 0.11 0.99', line: { color: headLineColor, width: 2.2 } },
+          { type: 'path', xref: 'x', yref: 'y', path: 'M -1.0 0.14 Q -1.12 0 -1.0 -0.14', line: { color: headLineColor, width: 2 } },
+          { type: 'path', xref: 'x', yref: 'y', path: 'M 1.0 0.14 Q 1.12 0 1.0 -0.14', line: { color: headLineColor, width: 2 } },
+        ];
+        Plotly.newPlot('eegDiffTopomapPlot', [
+          {
+            type: 'contour',
+            x: dtopo.gx, y: dtopo.gy, z: dgrid,
+            zmin: -maxAbs, zmax: maxAbs,
+            colorscale: 'RdBu', reversescale: true,
+            contours: { coloring: 'heatmap', showlines: true, ncontours: 12 },
+            line: { width: 0.6, color: 'rgba(15,23,42,0.25)' },
+            colorbar: { title: `Δ ${metric}`, thickness: 14, len: 0.85 },
+            hoverinfo: 'skip',
+          },
+          {
+            type: 'scatter', mode: 'markers+text',
+            x: delecs.map(e => e.x), y: delecs.map(e => e.y),
+            text: delecs.map(e => e.label),
+            textposition: 'top center',
+            textfont: { size: 10.5, color: thPlot.isDark ? '#ffffff' : '#0f172a' },
+            marker: { size: 7.5, color: '#0f172a', line: { color: '#ffffff', width: 1.6 } },
+            customdata: delecs.map(e => e[metric]),
+            hovertemplate: `<b>%{text}</b><br>Δ ${metric}: %{customdata:+.2f}<extra></extra>`,
+            showlegend: false,
+          },
+        ], {
+          ...thPlot.base,
+          height: 380,
+          margin: { t: 18, b: 18, l: 18, r: 58 },
+          xaxis: { range: [-1.22, 1.22], visible: false, scaleanchor: 'y', scaleratio: 1 },
+          yaxis: { range: [-1.18, 1.22], visible: false },
+          shapes: dShapes,
+        }, PLOT_CFG);
+      } else {
+        $('eegDiffTopomapPlot').innerHTML = '<div class="empty-state">Grabación insuficiente para calcular el mapa topográfico diferencial.</div>';
+      }
+    }
+
     // Barras Apiladas 100% por Electrodo
     const bandas = lastResult.psd?.bandas || [];
     if (bandas.length) {
@@ -513,6 +568,46 @@
         yaxis: { title: 'Potencia relativa (%)', range: isStack ? [0, 100] : undefined, gridcolor: thPlot.gridcolor },
         legend: { orientation: 'h', y: 1.14 },
       }, PLOT_CFG);
+    }
+
+    // Carga Cognitiva (θ Frontal / α Parietal) y Relajación (α / β)
+    if ($('eegCogLoadPlot') && evoT.length && evo.cognitive_load?.length) {
+      Plotly.newPlot('eegCogLoadPlot', [
+        { x: evoT, y: evo.cognitive_load, mode: 'lines+markers', name: 'Carga Cognitiva (θ/α)', line: { color: '#7c3aed', width: 2 }, marker: { size: 3.5 } },
+        { x: evoT, y: evo.relaxation_ratio, mode: 'lines+markers', name: 'Relajación (α/β)', yaxis: 'y2', line: { color: '#16a34a', width: 2 }, marker: { size: 3.5 } },
+      ], {
+        ...thPlot.base,
+        height: 300,
+        margin: { t: 24, b: 44, l: 54, r: 54 },
+        xaxis: { title: 'Tiempo de sesión (s)', gridcolor: thPlot.gridcolor },
+        yaxis: { title: 'Carga (θ/α)', gridcolor: thPlot.gridcolor },
+        yaxis2: { title: 'Relajación (α/β)', overlaying: 'y', side: 'right', showgrid: false },
+        legend: { orientation: 'h', y: 1.15 },
+      }, PLOT_CFG);
+    }
+
+    // ERD / ERS (%) ligado a eventos
+    const erd = adv.erd_ers || {};
+    if ($('eegErdPlot')) {
+      if (erd.n_events > 0 && erd.alpha_pct?.length) {
+        if ($('eegErdSubtitle')) {
+          $('eegErdSubtitle').textContent = `Promedio de ${erd.n_events} evento(s) · Negativo = ERD (activación/atención) · Positivo = ERS (sincronización)`;
+        }
+        Plotly.newPlot('eegErdPlot', [
+          { x: erd.times_s, y: erd.alpha_pct, mode: 'lines+markers', name: 'Alpha ERD/ERS (%)', line: { color: '#16a34a', width: 2.2 }, marker: { size: 4 } },
+          { x: erd.times_s, y: erd.theta_pct, mode: 'lines+markers', name: 'Theta ERD/ERS (%)', line: { color: '#0284c7', width: 2.2 }, marker: { size: 4 } },
+        ], {
+          ...thPlot.base,
+          height: 300,
+          margin: { t: 24, b: 44, l: 56, r: 16 },
+          xaxis: { title: 'Tiempo respecto al evento (s)', gridcolor: thPlot.gridcolor },
+          yaxis: { title: 'Cambio respecto a pre-evento (%)', gridcolor: thPlot.gridcolor, zeroline: true, zerolinecolor: thPlot.zerolinecolor },
+          shapes: [{ type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: '#dc2626', dash: 'dash', width: 1.3 } }],
+          legend: { orientation: 'h', y: 1.15 },
+        }, PLOT_CFG);
+      } else {
+        $('eegErdPlot').innerHTML = '<div class="empty-state">Se requieren marcadores de eventos con al menos 1 s previo y 4 s posteriores para calcular ERD/ERS (%).</div>';
+      }
     }
   }
   if ($('spectroRegionSel')) $('spectroRegionSel').onchange = renderSpectrogramAndEvolution;
@@ -849,6 +944,72 @@
   $('eegTlRunBtn').onclick = () => cargarEvolucionTemporal(true);
   $('eegTlCommSel').onchange = renderTimelineChart;
 
+  let lastFixLocked = null;
+
+  async function cargarFusionFixationLocked(force = false) {
+    if (!currentFileName || !currentSource) return;
+    if (lastFixLocked && !force) {
+      renderFixationLocked(lastFixLocked);
+      return;
+    }
+    const st = $('eegFixStatus');
+    if (st) { st.classList.remove('err'); st.textContent = 'Ejecutando fusión Fixation-Locked (Tobii Ojo + EEG + Bitbrain Ring por AOI)...'; }
+    try {
+      const res = await (await api('api/fusion/fixation-locked', 'POST', JSON.stringify({
+        source: currentSource,
+        file_name: currentFileName,
+        l_freq: Number($('eegLFreq')?.value) || 0.5,
+        h_freq: Number($('eegHFreq')?.value) || 30.0,
+        notch_hz: Number($('eegNotch')?.value) || 60.0,
+      }))).json();
+      lastFixLocked = res;
+      renderFixationLocked(res);
+    } catch (err) {
+      if (st) { st.classList.add('err'); st.textContent = 'Error en fusión Fixation-Locked: ' + err.message; }
+    }
+  }
+
+  function renderFixationLocked(res) {
+    const st = $('eegFixStatus');
+    if (!res || !res.available || !res.by_aoi?.length) {
+      if (st) { st.classList.remove('err'); st.textContent = res?.message || 'Sin stream de mirada Tobii en este archivo XDF.'; }
+      if ($('eegFixPlot')) $('eegFixPlot').innerHTML = `<div class="empty-state">${escapeHtml(res?.message || 'Sin fijaciones Tobii en este XDF.')}</div>`;
+      if ($('eegFixTableWrap')) $('eegFixTableWrap').innerHTML = '';
+      return;
+    }
+    if (st) {
+      st.classList.remove('err');
+      st.textContent = `Fusión completada: ${res.n_fixations} fijaciones oculares cruzadas con EEG y Ring en ${res.by_aoi.length} área(s) de interés.`;
+    }
+    const thPlot = getPlotlyTheme();
+    const aois = res.by_aoi.map(r => r.AOI);
+    Plotly.newPlot('eegFixPlot', [
+      { type: 'bar', name: 'Engagement β/(α+θ)', x: aois, y: res.by_aoi.map(r => r.engagement_mean), marker: { color: '#15803d' } },
+      { type: 'bar', name: 'Theta Frontal (%)', x: aois, y: res.by_aoi.map(r => r.theta_frontal_mean), yaxis: 'y2', marker: { color: '#7c3aed' }, opacity: 0.85 },
+    ], {
+      ...thPlot.base,
+      barmode: 'group',
+      height: 340,
+      margin: { t: 24, b: 56, l: 56, r: 56 },
+      xaxis: { title: 'Área de Interés (AOI)', gridcolor: thPlot.gridcolor },
+      yaxis: { title: 'Engagement β/(α+θ)', gridcolor: thPlot.gridcolor },
+      yaxis2: { title: 'Theta Frontal (%)', overlaying: 'y', side: 'right', showgrid: false },
+      legend: { orientation: 'h', y: 1.14 },
+    }, PLOT_CFG);
+
+    $('eegFixTableWrap').innerHTML = renderTableHtml([
+      { key: 'AOI' },
+      { key: 'n_fijaciones', label: 'Fijaciones' },
+      { key: 'duracion_media_ms', label: 'Dur. media (ms)' },
+      { key: 'faa_mean', label: 'FAA media' },
+      { key: 'engagement_mean', label: 'Engagement' },
+      { key: 'theta_frontal_mean', label: 'Theta Fr. (%)' },
+      { key: 'alpha_mean', label: 'Alpha (%)' },
+      { key: 'scr_peak_mean_uS', label: 'SCR pico (µS)' },
+    ], res.by_aoi);
+  }
+  if ($('eegFixRunBtn')) $('eegFixRunBtn').onclick = () => cargarFusionFixationLocked(true);
+
   function cambiarSubtabEeg(tab) {
     activeTab = tab;
     $('eegSubtabs').querySelectorAll('button').forEach(b => {
@@ -862,6 +1023,7 @@
     else if (tab === 'topomap') renderTopomapAndLobes();
     else if (tab === 'spectro') renderSpectrogramAndEvolution();
     else if (tab === 'connect') renderConnectivityMatrix();
+    else if (tab === 'fixlocked') cargarFusionFixationLocked(false);
     else if (tab === 'erp') renderErpCharts();
     else if (tab === 'timeline') cargarEvolucionTemporal(false);
     else if (tab === 'signal') renderSignalChart();
