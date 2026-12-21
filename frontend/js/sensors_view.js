@@ -37,7 +37,7 @@
   let latestMonitor = null;
   let wavePollTimer = null;
   let selectedChName = null;
-  let prefer2DForEeg = false;
+  let prefer2DForEeg = true;
   let scopeLightMode = false;
 
   let scopeW = 640;
@@ -278,7 +278,7 @@
       if (arcsLayer) {
         arcsLayer.replaceChildren();
         if (profile === 'bitbrain_12') {
-          const arcStyle = 'fill:none;stroke:#58a6ff;stroke-width:4.5;stroke-linecap:round;opacity:0.25';
+          const arcStyle = 'fill:none;stroke:#93c5fd;stroke-width:5.5;stroke-linecap:round;opacity:0.85';
           [
             'M 80 80 Q 140 54 200 80',
             'M 104 106 Q 140 100 176 106',
@@ -307,50 +307,63 @@
         const gRef = document.createElementNS(ns, 'g');
         const addNode = (cx, cy, txt) => {
           const c = document.createElementNS(ns, 'circle');
-          c.setAttribute('cx', String(cx)); c.setAttribute('cy', String(cy)); c.setAttribute('r', '8');
-          c.setAttribute('fill', '#1e293b'); c.setAttribute('stroke', '#64748b'); c.setAttribute('stroke-width', '1.2');
+          c.setAttribute('cx', String(cx)); c.setAttribute('cy', String(cy)); c.setAttribute('r', '8.2');
+          c.setAttribute('fill', '#6b7280'); c.setAttribute('stroke', '#ffffff'); c.setAttribute('stroke-width', '1.2');
           const t = document.createElementNS(ns, 'text');
-          t.setAttribute('x', String(cx)); t.setAttribute('y', String(cy + 2.4)); t.setAttribute('text-anchor', 'middle');
-          t.setAttribute('font-size', '6.2'); t.setAttribute('fill', '#cbd5e1'); t.setAttribute('font-weight', '700'); t.textContent = txt;
+          t.setAttribute('x', String(cx)); t.setAttribute('y', String(cy + 2.3)); t.setAttribute('text-anchor', 'middle');
+          t.setAttribute('font-size', '5.8'); t.setAttribute('fill', '#ffffff'); t.setAttribute('font-weight', '700'); t.textContent = txt;
           gRef.append(c, t);
         };
         addNode(140, 60, 'GND');
-        addNode(36, 146, 'REF');
+        addNode(34, 146, 'REF');
         layer.appendChild(gRef);
       }
 
-      expectedMontage.forEach(ch => {
+      expectedMontage.forEach((ch, idx) => {
         const pt = POS_1010[ch];
         if (!pt) return;
         const [cx, cy] = pt;
         const q = qMap.get(ch.toLowerCase());
+        const isSel = selectedChName && ch.toLowerCase() === selectedChName;
 
-        let fill = '#1e293b', stroke = '#475569', txtFill = '#94a3b8', tip = `${ch}: Sin señal`;
+        let fill = '#6b7280', stroke = '#ffffff', txtFill = '#ffffff', tip = `${idx + 1} · ${ch}: Sin medición`;
         if (q) {
           nMatch++;
-          if (q.status === 'ok')        { nOk++; fill = '#22c55e'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${ch}: Óptima (${q.rms_uv} µV)`; }
-          else if (q.status === 'warn') { fill = '#f59e0b'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${ch}: Aceptable (${q.rms_uv} µV)`; }
-          else if (q.status === 'saturated') { nBad++; fill = '#475569'; stroke = '#cbd5e1'; txtFill = '#ffffff'; tip = `${ch}: Saturada`; }
-          else if (q.status === 'bad')  { nBad++; fill = '#ef4444'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${ch}: Mala`; }
+          if (q.status === 'ok')             { nOk++; fill = '#22c55e'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${idx + 1} · ${ch}: Óptima (${q.rms_uv} µV)`; }
+          else if (q.status === 'warn')      { fill = '#eab308'; stroke = '#ffffff'; txtFill = '#111827'; tip = `${idx + 1} · ${ch}: Aceptable (${q.rms_uv} µV)`; }
+          else if (q.status === 'saturated') { nBad++; fill = '#1e3a5f'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${idx + 1} · ${ch}: Saturada`; }
+          else if (q.status === 'bad')       { nBad++; fill = '#ef4444'; stroke = '#ffffff'; txtFill = '#ffffff'; tip = `${idx + 1} · ${ch}: Mala (${q.rms_uv} µV)`; }
         }
+        if (isSel) { stroke = '#0f52ba'; }
 
         const g = document.createElementNS(ns, 'g');
+        g.style.cursor = 'pointer';
+        g.onclick = () => {
+          selectedChName = isSel ? null : ch.toLowerCase();
+          if (expectedMontage.length > 12 && !isSel) {
+            $('scopePageSel').value = String(Math.min(24, Math.floor(idx / 12) * 12));
+          }
+          renderAnatomyStage();
+          drawScope();
+        };
         const title = document.createElementNS(ns, 'title');
         title.textContent = tip;
         g.appendChild(title);
 
         const circ = document.createElementNS(ns, 'circle');
         circ.setAttribute('cx', String(cx)); circ.setAttribute('cy', String(cy));
-        circ.setAttribute('r', profile === 'bitbrain_12' ? '12' : '9.2');
-        circ.setAttribute('fill', fill); circ.setAttribute('stroke', stroke); circ.setAttribute('stroke-width', '1.4');
+        circ.setAttribute('r', profile === 'bitbrain_12' ? '10.8' : '8.8');
+        circ.setAttribute('fill', fill);
+        circ.setAttribute('stroke', stroke);
+        circ.setAttribute('stroke-width', isSel ? '2.4' : '1.4');
 
         const txt = document.createElementNS(ns, 'text');
-        txt.setAttribute('x', String(cx)); txt.setAttribute('y', String(cy + 3));
+        txt.setAttribute('x', String(cx)); txt.setAttribute('y', String(cy + 3.1));
         txt.setAttribute('text-anchor', 'middle');
-        txt.setAttribute('font-size', profile === 'bitbrain_12' ? '7.8' : '6.4');
+        txt.setAttribute('font-size', profile === 'bitbrain_12' ? '8.4' : '6.6');
         txt.setAttribute('font-weight', '700');
         txt.setAttribute('fill', txtFill);
-        txt.textContent = ch;
+        txt.textContent = profile === 'bitbrain_12' ? String(idx + 1) : ch;
 
         g.append(circ, txt);
         layer.appendChild(g);
@@ -503,16 +516,16 @@
     const light = scopeLightMode;
     const pal = light
       ? {
-          bg: '#ffffff', panel: '#f8fafc', border: '#cbd5e1', mid: '#e2e8f0',
-          label: '#334155', labelSel: '#0f52ba', muted: '#64748b', rms: '#475569',
-          selBg: 'rgba(15, 82, 186, 0.10)', stripe: 'rgba(15, 23, 42, 0.025)',
-          traceDef: '#0f52ba', traceSel: '#0c4399', traceBad: '#dc2626', dotHover: '#0f172a',
+          bg: '#ffffff', panel: '#ffffff', border: '#cbd5e1', mid: '#e5e7eb',
+          label: '#334155', labelSel: '#0f52ba', muted: '#475569', rms: '#475569',
+          selBg: 'rgba(15, 82, 186, 0.08)', stripe: 'rgba(15, 23, 42, 0.018)',
+          traceDef: '#b45309', traceSel: '#0f52ba', traceBad: '#dc2626', dotHover: '#0f172a',
         }
       : {
-          bg: '#0e141b', panel: '#111827', border: 'rgba(255,255,255,0.09)', mid: 'rgba(255,255,255,0.08)',
-          label: '#cbd5e1', labelSel: '#ffffff', muted: '#76879c', rms: '#94a3b8',
-          selBg: 'rgba(47, 129, 247, 0.14)', stripe: 'rgba(255, 255, 255, 0.014)',
-          traceDef: '#f5b971', traceSel: '#58a6ff', traceBad: '#ef4444', dotHover: '#ffffff',
+          bg: '#1c1f24', panel: '#262626', border: '#3a3d42', mid: 'rgba(255,255,255,0.08)',
+          label: '#d1d5db', labelSel: '#ffffff', muted: '#9ca3af', rms: '#9ca3af',
+          selBg: 'rgba(59, 130, 246, 0.14)', stripe: 'rgba(255, 255, 255, 0.012)',
+          traceDef: '#e6b16a', traceSel: '#60a5fa', traceBad: '#f87171', dotHover: '#ffffff',
         };
 
     sctx.fillStyle = pal.bg;
@@ -533,9 +546,9 @@
     }
 
     const gain = Number($('scopeGainSel').value) || 1;
-    const leftPad = 80;
-    const rightPad = 68;
-    const bottomAxis = 22;
+    const leftPad = 86;
+    const rightPad = 78;
+    const bottomAxis = 26;
     const plotW = Math.max(120, W - leftPad - rightPad);
 
     const hoverInPlot = hoverPt && hoverPt.x >= leftPad && hoverPt.x <= leftPad + plotW;
@@ -657,13 +670,32 @@
     sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(plotTop) + 0.5, Math.round(plotW), Math.round(plotH));
     drawCalibratedGrid(leftPad, plotTop, plotW, plotH, 7);
 
+    // Regla inferior calibrada 0–7 s con marcas mayores y menores
+    const axisY = Math.round(plotTop + plotH) + 0.5;
+    sctx.strokeStyle = pal.muted;
+    sctx.lineWidth = 1;
+    sctx.beginPath();
+    sctx.moveTo(leftPad, axisY + 3);
+    sctx.lineTo(leftPad + plotW, axisY + 3);
+    for (let tTick = 0; tTick <= 28; tTick++) {
+      const tx = Math.round(leftPad + (tTick / 28) * plotW) + 0.5;
+      const isMajor = (tTick % 4 === 0);
+      sctx.moveTo(tx, axisY + 3);
+      sctx.lineTo(tx, axisY + (isMajor ? 8 : 6));
+    }
+    sctx.stroke();
+
     sctx.fillStyle = pal.muted;
     sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
     for (let g = 0; g <= 7; g++) {
       const gx = leftPad + (g / 7) * plotW;
-      sctx.fillText(`${g}s`, g === 7 ? gx - 14 : gx - 5, H - 6);
+      sctx.fillText(String(g), g === 7 ? gx - 6 : gx - 3, H - 4);
     }
 
+    // Escala calibrada fija en µV (sin auto-normalización engañosa por canal):
+    // A ganancia 1x, cada fila representa 120 µV pico-a-pico (±60 µV).
+    const fullScaleUv = 120.0 / Math.max(gain, 0.1);
+    const halfScaleUv = fullScaleUv * 0.5;
     let hoverInfo = '';
 
     slice.forEach((ch, idx) => {
@@ -684,45 +716,51 @@
 
       const baseY = Math.round(cy) + 0.5;
       sctx.strokeStyle = pal.mid;
+      sctx.lineWidth = 1;
       sctx.beginPath(); sctx.moveTo(leftPad, baseY); sctx.lineTo(leftPad + plotW, baseY); sctx.stroke();
 
-      // Número + punto de calidad + nombre
+      // Insignia circular numerada de calidad (1..12) + nombre 10-10 alineados con el canal
+      const badgeR = Math.min(8.5, rowH * 0.32);
       sctx.beginPath();
-      sctx.arc(16, cy, 5, 0, Math.PI * 2);
+      sctx.arc(19, cy, badgeR, 0, Math.PI * 2);
       sctx.fillStyle = qualHex(q?.status);
       sctx.fill();
+      sctx.fillStyle = q?.status === 'warn' ? '#111827' : '#ffffff';
+      sctx.font = '700 9.5px "Segoe UI", system-ui, sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText(String(absIdx + 1), 19, cy + 3.2);
+      sctx.textAlign = 'left';
 
-      const chName = String(ch.label || `Ch${absIdx + 1}`).slice(0, 6);
+      const chName = String(ch.label || `Ch${absIdx + 1}`).slice(0, 5);
       sctx.fillStyle = isSel ? pal.labelSel : pal.label;
       sctx.font = (isSel ? '700 ' : '600 ') + '10.5px "Cascadia Code", Consolas, monospace';
-      sctx.fillText(chName, 28, cy + 3.5);
+      sctx.fillText(chName, 34, cy + 3.5);
 
       const vals = ch.values || [];
       if (vals.length < 2) return;
 
       const st = calcStats(vals);
-      const norm = Math.max(st.maxDev, 25.0);
-      const amp = (rowH * 0.43) * gain;
-
       const pts = new Array(vals.length);
       for (let i = 0; i < vals.length; i++) {
         const x = leftPad + (i / (vals.length - 1)) * plotW;
-        const dy = Math.max(-rowH * 0.46, Math.min(rowH * 0.46, ((vals[i] - st.mean) / norm) * amp));
-        pts[i] = [x, cy - dy];
+        const uv = vals[i] - st.mean;
+        const normY = Math.max(-1.0, Math.min(1.0, uv / halfScaleUv));
+        pts[i] = [x, cy - normY * (rowH * 0.48)];
       }
 
-      const traceColor = isSel ? pal.traceSel : (q?.status === 'saturated' ? '#64748b' : (q?.status === 'bad' ? pal.traceBad : pal.traceDef));
-      drawSmoothTrace(pts, traceColor, isSel ? 1.8 : 1.3, light ? 0 : (isSel ? 6 : 2.5), null, null);
+      const traceColor = isSel ? pal.traceSel : (q?.status === 'saturated' ? '#94a3b8' : (q?.status === 'bad' ? pal.traceBad : pal.traceDef));
+      // Trazo clínico nítido sin desenfoque neón (1.05 px) para distinguir cada cambio real
+      drawSmoothTrace(pts, traceColor, isSel ? 1.5 : 1.05, 0, null, null);
 
       const rmsVal = q?.rms_uv != null ? Number(q.rms_uv) : st.rms;
       sctx.fillStyle = q?.status === 'bad' ? pal.traceBad : (isSel ? pal.labelSel : pal.rms);
-      sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
-      sctx.fillText(`${rmsVal.toFixed(1)} µV`, leftPad + plotW + 8, cy + 3.5);
+      sctx.font = '500 9.5px "Cascadia Code", Consolas, monospace';
+      sctx.fillText(`${rmsVal.toFixed(1)} µV`, leftPad + plotW + 8, cy + 3.2);
 
       if (hoverInPlot && hoverPt.y >= rowTop && hoverPt.y <= rowTop + rowH) {
         const hi = Math.min(vals.length - 1, Math.max(0, Math.round(hoverFrac * (vals.length - 1))));
         const [hx, hy] = pts[hi];
-        sctx.beginPath(); sctx.arc(hx, hy, 3, 0, Math.PI * 2);
+        sctx.beginPath(); sctx.arc(hx, hy, 2.8, 0, Math.PI * 2);
         sctx.fillStyle = pal.dotHover; sctx.fill();
         hoverInfo = `${chName}: ${(vals[hi] - st.mean).toFixed(1)} µV`;
       }
@@ -737,9 +775,20 @@
       if (cursorEl) cursorEl.textContent = `t = ${hoverSec.toFixed(2)}s${hoverInfo ? ' · ' + hoverInfo : ''}`;
     }
 
-    sctx.fillStyle = '#94a3b8';
+    // Barra vertical de calibración clínica en el borde inferior derecho (ej. 120 µV)
+    const calX = leftPad + plotW + 64;
+    const calBot = plotTop + plotH - 4;
+    const calTop = Math.max(plotTop + 12, calBot - rowH);
+    sctx.strokeStyle = pal.muted;
+    sctx.lineWidth = 1.1;
+    sctx.beginPath();
+    sctx.moveTo(calX, calTop); sctx.lineTo(calX, calBot);
+    sctx.moveTo(calX - 3, calTop); sctx.lineTo(calX + 3, calTop);
+    sctx.moveTo(calX - 3, calBot); sctx.lineTo(calX + 3, calBot);
+    sctx.stroke();
+    sctx.fillStyle = pal.muted;
     sctx.font = '600 9.5px "Cascadia Code", Consolas, monospace';
-    sctx.fillText('120 µV', leftPad + plotW + 10, H - 6);
+    sctx.fillText(`${Math.round(fullScaleUv)} µV`, leftPad + plotW + 8, H - 4);
   }
 
   async function pollLiveWaves() {

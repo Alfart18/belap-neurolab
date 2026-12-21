@@ -1238,5 +1238,18 @@ canvas.hm-canvas { display: block; max-width: 100%; max-height: 66vh; width: aut
 .hist-card { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .progress-track { height: 6px; background: var(--surface-elevated); border-radius: 3px; overflow: hidden; border: 1px solid var(--border); margin: 10px 0; }
 .progress-fill { height: 100%; width: 0%; background: var(--primary); transition: width 0.25s; }
+.clinical-2d-stage {
+  background: var(--surface) !important;
+  --head-fill: #eef1f5;
+  --head-stroke: #dfe5ee;
+  --head-grid: #ffffff;
+}
+[data-theme="dark"] .clinical-2d-stage {
+  background: #141b24 !important;
+  --head-fill: #1f2a38;
+  --head-stroke: #334155;
+  --head-grid: rgba(255, 255, 255, 0.08);
+}
+
 .delta-pos { color: var(--ok); font-weight: 600; }
 .delta-neg { color: var(--danger); font-weight: 600; }

@@ -183,8 +183,8 @@
               </select>
             </div>
 
-            <!-- Visor 3D Clínico (solo para EEG 12ch / 32ch) -->
-            <div class="brain3d-stage" id="brain3dStage">
+            <!-- Visor 3D Clínico opcional (alternable desde botón "Vista 3D") -->
+            <div class="brain3d-stage" id="brain3dStage" hidden>
               <canvas id="brain3dCanvas"></canvas>
               <div class="brain3d-labels" id="brain3dLabels"></div>
 
@@ -197,32 +197,26 @@
                 <button type="button" class="dock-btn" id="v3dOrbit" title="Auto-rotación 3D">Rotar</button>
                 <button type="button" class="dock-btn" id="v3dReset" title="Centrar cámara">Centrar</button>
                 <span class="dock-sep"></span>
-                <button type="button" class="dock-btn" id="toggle2dBtn" title="Alternar mapa 2D plano">2D</button>
+                <button type="button" class="dock-btn" id="toggle2dBtn" title="Volver al mapa 2D clínico">2D</button>
               </div>
             </div>
 
-            <!-- Mapa 2D EEG opcional (alternable desde botón "2D") -->
-            <div class="flat-2d-stage" id="head2dStage" hidden>
-              <svg id="headMapSvg" viewBox="0 0 280 280" width="320" height="320" aria-label="Mapa topográfico EEG BELAP">
-                <defs>
-                  <radialGradient id="belapHeadGrad" cx="50%" cy="46%" r="54%">
-                    <stop offset="0%" stop-color="#1b2636"/>
-                    <stop offset="82%" stop-color="#121a26"/>
-                    <stop offset="100%" stop-color="#0b0f15"/>
-                  </radialGradient>
-                </defs>
-                <path d="M131,39 L140,20 L149,39" fill="#131c28" stroke="#475569" stroke-width="1.5" stroke-linejoin="round"/>
-                <path d="M38,124 C29,124 27,138 27,146 C27,154 29,168 38,168" fill="#131c28" stroke="#475569" stroke-width="1.5"/>
-                <path d="M242,124 C251,124 253,138 253,146 C253,154 251,168 242,168" fill="#131c28" stroke="#475569" stroke-width="1.5"/>
-                <circle cx="140" cy="146" r="102" fill="url(#belapHeadGrad)" stroke="#475569" stroke-width="1.8"/>
-                <circle cx="140" cy="146" r="68" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="2 3"/>
-                <circle cx="140" cy="146" r="36" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="2 3"/>
-                <line x1="140" y1="44" x2="140" y2="248" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
-                <line x1="38" y1="146" x2="242" y2="146" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+            <!-- Mapa 2D Clínico EEG (vista predeterminada limpia) -->
+            <div class="flat-2d-stage clinical-2d-stage" id="head2dStage">
+              <svg id="headMapSvg" viewBox="0 0 280 280" width="310" height="310" aria-label="Mapa topográfico EEG BELAP">
+                <path d="M128,42 Q140,18 152,42" fill="var(--head-fill, #eef1f5)" stroke="var(--head-stroke, #e2e8f0)" stroke-width="1.2" stroke-linejoin="round"/>
+                <path d="M38,120 C27,120 25,137 25,146 C25,155 27,172 38,172" fill="var(--head-fill, #eef1f5)" stroke="var(--head-stroke, #e2e8f0)" stroke-width="1.2"/>
+                <path d="M242,120 C253,120 255,137 255,146 C255,155 253,172 242,172" fill="var(--head-fill, #eef1f5)" stroke="var(--head-stroke, #e2e8f0)" stroke-width="1.2"/>
+                <circle cx="140" cy="146" r="102" fill="var(--head-fill, #eef1f5)" stroke="var(--head-stroke, #e2e8f0)" stroke-width="1.2"/>
+                <circle cx="140" cy="146" r="68" fill="none" stroke="var(--head-grid, #ffffff)" stroke-width="1.1"/>
+                <line x1="140" y1="44" x2="140" y2="248" stroke="var(--head-grid, #ffffff)" stroke-width="1.1"/>
+                <line x1="38" y1="146" x2="242" y2="146" stroke="var(--head-grid, #ffffff)" stroke-width="1.1"/>
                 <g id="diademArcsLayer"></g>
                 <g id="headElectrodesLayer"></g>
               </svg>
-              <button type="button" class="btn-sm" id="backTo3dBtn">Volver a vista 3D</button>
+              <div class="row" style="gap:8px;margin-top:8px">
+                <button type="button" class="btn-sm" id="backTo3dBtn" title="Abrir vista cerebral 3D interactiva">Vista 3D</button>
+              </div>
             </div>
 
             <!-- Vista 2D Limpia y Directa para Anillo Biométrico (sin 3D innecesario) -->

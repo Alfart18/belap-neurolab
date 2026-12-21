@@ -133,11 +133,29 @@ class SimulatedBiometricDevice(IBiometricDevice):
                 except Exception:
                     qual_outlet = None
 
+        # Estado fisiológico independiente por canal (ruido rosa 1/f + fases aleatorias + husos Alpha)
+        self._eeg_rng_init = False
+        self._pink_b0 = np.zeros(max(1, self._n_primary), dtype=np.float64)
+        self._pink_b1 = np.zeros(max(1, self._n_primary), dtype=np.float64)
+        self._pink_b2 = np.zeros(max(1, self._n_primary), dtype=np.float64)
+        self._ch_phases = np.zeros((max(1, self._n_primary), 3), dtype=np.float64)
+        self._ch_freqs = np.zeros((max(1, self._n_primary), 3), dtype=np.float64)
+
         def worker():
             t = 0.0
             dt = 1.0 / srate
             seq = 0
             rng = np.random.default_rng(abs(hash(self._id)) % (2**32))
+            self._pink_b0.fill(0.0)
+            self._pink_b1.fill(0.0)
+            self._pink_b2.fill(0.0)
+            # Frecuencias y fases independientes por canal (evita ondas clonadas)
+            self._ch_phases = rng.uniform(0.0, 2.0 * math.pi, size=(max(1, self._n_primary), 3))
+            self._ch_freqs = np.column_stack([
+                rng.uniform(4.8, 7.2, size=max(1, self._n_primary)),    # Theta individual
+                rng.uniform(9.2, 11.4, size=max(1, self._n_primary)),   # Alpha individual
+                rng.uniform(15.5, 23.5, size=max(1, self._n_primary)),  # Beta individual
+            ])
             last_q_push = 0.0
             try:
                 while not self._stop_ev.is_set():
@@ -193,8 +211,9 @@ class SimulatedBiometricDevice(IBiometricDevice):
             pr = pl + float(rng.normal(0.0, 0.03))
             return [gx, gy, pl, pr, 1.0, 1.0][: self._n_primary]
 
-        # EEG realista (10 Hz Alpha posterior + 18 Hz Beta + parpadeo frontal + offset DC realista)
-        blink = 55.0 * math.exp(-0.5 * (((t % 4.5) - 1.5) / 0.09) ** 2)
+        # EEG fisiológico realista: fondo 1/f independiente por canal + husos Alpha + parpadeos frontales reales
+        blink_phase = t % 4.8
+        blink = 52.0 * math.exp(-0.5 * ((blink_phase - 1.6) / 0.085) ** 2)
         hum = math.sin(2 * math.pi * self._power_line_hz * t)
         vals: list[float] = []
         for ci in range(self._n_primary):
@@ -204,23 +223,38 @@ class SimulatedBiometricDevice(IBiometricDevice):
                 vals.append(0.0)
                 continue
             if q == QualityLevel.SATURATED:
-                # Señal saturada/recortada en rieles ±3000 uV (nivel 4 SennsLite)
+                # Señal saturada/recortada en rieles ±3000 uV (nivel 4)
                 vals.append(3000.0 if math.sin(2.0 * math.pi * 2.5 * t + ci) >= 0 else -3000.0)
                 continue
 
+            # Ruido rosa 1/f (filtro Paul Kellet de 3 polos independiente por canal)
+            w = float(rng.normal(0.0, 1.0))
+            self._pink_b0[ci] = 0.997 * self._pink_b0[ci] + w * 0.055
+            self._pink_b1[ci] = 0.985 * self._pink_b1[ci] + w * 0.115
+            self._pink_b2[ci] = 0.920 * self._pink_b2[ci] + w * 0.240
+            pink_uv = (self._pink_b0[ci] + self._pink_b1[ci] + self._pink_b2[ci] + w * 0.16) * 8.5
+
             is_occ = lbl.startswith(("O", "PO", "P"))
-            is_front = lbl.startswith(("Fp", "AF"))
-            alpha = (22.0 if is_occ else 10.0) * math.sin(2 * math.pi * 10.2 * t + ci * 0.25)
-            beta = 5.5 * math.sin(2 * math.pi * 18.5 * t + ci * 0.4)
-            theta = 6.0 * math.sin(2 * math.pi * 6.0 * t + ci * 0.15)
-            sig = alpha + beta + theta + (blink if is_front else 0.0) + float(rng.normal(0.0, 3.0))
+            is_prefront = lbl.startswith(("Fp", "AF"))
+            is_front = lbl.startswith("F") and not is_prefront
+
+            f_th, f_al, f_be = self._ch_freqs[ci]
+            p_th, p_al, p_be = self._ch_phases[ci]
+            # Modulación lenta en husos (spindles) distinta por canal
+            alpha_env = 0.55 + 0.45 * math.sin(2 * math.pi * (0.28 + 0.03 * (ci % 5)) * t + p_al)
+            alpha = (11.5 if is_occ else 4.2) * alpha_env * math.sin(2 * math.pi * f_al * t + p_al)
+            theta = 3.2 * math.sin(2 * math.pi * f_th * t + p_th)
+            beta = (3.4 if (is_front or is_prefront) else 2.1) * math.sin(2 * math.pi * f_be * t + p_be)
+            eog = blink * (1.0 if lbl.startswith("Fp") else (0.55 if lbl.startswith("AF") else (0.22 if is_front else 0.0)))
+
+            sig = pink_uv + alpha + theta + beta + eog + float(rng.normal(0.0, 1.8))
 
             if q == QualityLevel.FAIR:
-                sig += 35.0 * hum + float(rng.normal(0.0, 22.0))
+                sig += 28.0 * hum + float(rng.normal(0.0, 16.0))
             elif q == QualityLevel.BAD:
-                sig += 140.0 * hum + float(rng.normal(0.0, 95.0))
+                sig += 115.0 * hum + float(rng.normal(0.0, 72.0))
             else:
-                sig += 2.0 * hum
+                sig += 1.2 * hum
 
             # Offset DC suave típico de electrodos secos Bitbrain Diadem
             if self._profile.device_type in ("bth_diadem_ec", "bth_diadem_b", "bth_motor_cap"):
