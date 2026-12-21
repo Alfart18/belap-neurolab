@@ -209,6 +209,24 @@
     return monitors.find(m => m.stream_uid === activeScopeUid) || monitors[0] || null;
   }
 
+  function getDevicePrefix(streamName) {
+    return String(streamName || '')
+      .replace(/_(eeg|imu|imu_left|imu_right|exg|photodiode|din|dio|dout|signal|gaze|ppg|analog)$/i, '')
+      .toLowerCase();
+  }
+
+  function getSiblingAuxMonitors(activeMon) {
+    if (!activeMon) return [];
+    const pref = getDevicePrefix(activeMon.stream_name);
+    if (!pref) return [];
+    const monitors = latestMonitor?.monitors || [];
+    return monitors.filter(m =>
+      m.stream_uid !== activeMon.stream_uid &&
+      getDevicePrefix(m.stream_name) === pref &&
+      ['imu', 'exg', 'photodiode', 'digital'].includes(m.modality)
+    );
+  }
+
   // ---- Estado visual: Cerebro 3D (EEG) vs Mano 2D limpia (Ring) ----
   function renderAnatomyStage() {
     const profile = $('headsetProfileSel').value;
@@ -643,24 +661,138 @@
       return;
     }
 
-    // ---- MODO EEG MULTICANAL (12ch o 32ch paginado limpio, sin sequenceNumber) ----
+    // ---- MODO EYE TRACKING TOBII PRO (Mirada X/Y · Pupila · Validez) ----
+    if (activeMon.modality === 'gaze') {
+      const ws = activeMon.waves || [];
+      const is9ch = ws.length >= 8;
+      const panels = is9ch
+        ? [
+            { title: 'MIRADA', unit: 'norm', scale: '0–1', indices: [0, 1], colors: ['#38bdf8', '#818cf8'] },
+            { title: 'PUPILA', unit: 'mm', scale: '2–8 mm', indices: [4, 5], colors: ['#f59e0b', '#fbbf24'] },
+            { title: 'VALIDEZ', unit: 'ok', scale: '0–1', indices: [6, 7], colors: ['#22c55e', '#34d399'] },
+          ]
+        : [
+            { title: 'MIRADA', unit: 'norm', scale: '0–1', indices: [0, 1], colors: ['#38bdf8', '#818cf8'] },
+            { title: 'PUPILA', unit: 'mm', scale: '2–8 mm', indices: [2, 3], colors: ['#f59e0b', '#fbbf24'] },
+            { title: 'VALIDEZ', unit: 'ok', scale: '0–1', indices: [4, 5], colors: ['#22c55e', '#34d399'] },
+          ];
+      const topM = 10, gap = 10;
+      const panelH = Math.max(60, (H - topM - bottomAxis - gap * 2) / 3);
+      panels.forEach((p, pi) => {
+        const top = topM + pi * (panelH + gap);
+        sctx.fillStyle = pal.panel;
+        sctx.fillRect(leftPad, top, plotW, panelH);
+        sctx.strokeStyle = pal.border;
+        sctx.lineWidth = 1;
+        sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(top) + 0.5, Math.round(plotW), Math.round(panelH));
+        drawCalibratedGrid(leftPad, top, plotW, panelH, 7);
+
+        sctx.fillStyle = p.colors[0];
+        sctx.font = '600 10.5px "Cascadia Code", Consolas, monospace';
+        sctx.fillText(p.title, 12, top + 18);
+        let lastStr = '';
+        p.indices.forEach((ci, subIdx) => {
+          const ch = ws[ci];
+          if (!ch || !ch.values || ch.values.length < 2) return;
+          const vals = ch.values;
+          const pts = new Array(vals.length);
+          for (let i = 0; i < vals.length; i++) {
+            const x = leftPad + (i / (vals.length - 1)) * plotW;
+            let frac = 0.5;
+            if (p.title === 'PUPILA') frac = Math.max(0, Math.min(1, (vals[i] - 1.5) / 6.5));
+            else frac = Math.max(0, Math.min(1, vals[i]));
+            pts[i] = [x, top + panelH - 8 - frac * (panelH - 16)];
+          }
+          drawSmoothTrace(pts, p.colors[subIdx % p.colors.length], 1.25, 0, null, null);
+          if (subIdx === 0) lastStr = `${vals[vals.length - 1].toFixed(2)} ${p.unit}`;
+        });
+        sctx.fillStyle = pal.label;
+        sctx.font = '600 10px "Cascadia Code", Consolas, monospace';
+        if (lastStr) sctx.fillText(lastStr, leftPad + plotW + 8, top + 18);
+        sctx.fillStyle = pal.muted;
+        sctx.fillText(p.scale, leftPad + plotW + 8, top + panelH - 8);
+      });
+      sctx.fillStyle = pal.muted;
+      sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
+      for (let g = 0; g <= 7; g++) {
+        const gx = leftPad + (g / 7) * plotW;
+        sctx.fillText(`${g}s`, g === 7 ? gx - 14 : gx - 5, H - 4);
+      }
+      return;
+    }
+
+    // ---- MODO IMU INDEPENDIENTE (ACC · GYR · MAG 9 ejes) ----
+    if (activeMon.modality === 'imu') {
+      const ws = filterEegChannels(activeMon.waves || []);
+      const panels = [
+        { title: 'ACC', unit: 'g', scale: '±4 G', halfRange: 4.0, indices: [0, 1, 2], colors: ['#34d399', '#2dd4bf', '#a7f3d0'] },
+        { title: 'GYR', unit: '°/s', scale: '±250 °/s', halfRange: 250.0, indices: [3, 4, 5], colors: ['#38bdf8', '#60a5fa', '#93c5fd'] },
+        { title: 'MAG', unit: 'µT', scale: '±100 µT', halfRange: 100.0, indices: [6, 7, 8], colors: ['#c084fc', '#a855f7', '#e9d5ff'] },
+      ].filter(p => p.indices.some(i => i < ws.length));
+      const topM = 10, gap = 10;
+      const panelH = Math.max(60, (H - topM - bottomAxis - gap * Math.max(0, panels.length - 1)) / Math.max(1, panels.length));
+      panels.forEach((p, pi) => {
+        const top = topM + pi * (panelH + gap);
+        sctx.fillStyle = pal.panel;
+        sctx.fillRect(leftPad, top, plotW, panelH);
+        sctx.strokeStyle = pal.border;
+        sctx.lineWidth = 1;
+        sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(top) + 0.5, Math.round(plotW), Math.round(panelH));
+        drawCalibratedGrid(leftPad, top, plotW, panelH, 7);
+        const midY = top + panelH * 0.5;
+        sctx.strokeStyle = pal.mid;
+        sctx.beginPath(); sctx.moveTo(leftPad, Math.round(midY) + 0.5); sctx.lineTo(leftPad + plotW, Math.round(midY) + 0.5); sctx.stroke();
+        sctx.fillStyle = p.colors[0];
+        sctx.font = '600 10.5px "Cascadia Code", Consolas, monospace';
+        sctx.fillText(p.title, 14, top + 18);
+        p.indices.forEach((ci, subIdx) => {
+          const ch = ws[ci];
+          if (!ch || !ch.values || ch.values.length < 2) return;
+          const vals = ch.values;
+          const st = calcStats(vals);
+          const pts = new Array(vals.length);
+          for (let i = 0; i < vals.length; i++) {
+            const x = leftPad + (i / (vals.length - 1)) * plotW;
+            const normY = Math.max(-1, Math.min(1, (vals[i] - st.mean) / (p.halfRange / Math.max(gain, 0.25))));
+            pts[i] = [x, midY - normY * (panelH * 0.44)];
+          }
+          drawSmoothTrace(pts, p.colors[subIdx % p.colors.length], 1.15, 0, null, null);
+        });
+        sctx.fillStyle = pal.muted;
+        sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
+        sctx.fillText(p.scale, leftPad + plotW + 8, top + panelH - 8);
+      });
+      sctx.fillStyle = pal.muted;
+      sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
+      for (let g = 0; g <= 7; g++) {
+        const gx = leftPad + (g / 7) * plotW;
+        sctx.fillText(`${g}s`, g === 7 ? gx - 14 : gx - 5, H - 4);
+      }
+      return;
+    }
+
+    // ---- MODO EEG MULTICANAL + PANELES AUXILIARES APILADOS (IMU · ExG · Fotodiodo · TTL) ----
     const eegWaves = filterEegChannels(activeMon.waves || []);
     const eegQuals = filterEegChannels(activeMon.quality || []);
     const pageStart = eegWaves.length > 12 ? (Number($('scopePageSel').value) || 0) : 0;
     const slice = eegWaves.slice(pageStart, pageStart + 12);
     const qualSlice = eegQuals.slice(pageStart, pageStart + 12);
+    const auxMons = activeMon.modality === 'eeg' ? getSiblingAuxMonitors(activeMon) : [];
 
     if (!slice.length) {
       sctx.fillStyle = '#94a3b8';
       sctx.font = '13px "Segoe UI", system-ui, sans-serif';
       sctx.textAlign = 'center';
-      sctx.fillText(`Este stream tiene ${eegWaves.length} canal(es) EEG. Cambia la página a "Ch 1–12".`, W / 2, H / 2);
+      sctx.fillText(`Este stream tiene ${eegWaves.length} canal(es). Cambia la página a "Ch 1–12".`, W / 2, H / 2);
       sctx.textAlign = 'left';
       return;
     }
 
     const plotTop = 8;
-    const plotH = H - plotTop - bottomAxis;
+    const auxGap = 8;
+    const auxRowH = auxMons.length ? Math.min(72, Math.max(52, Math.floor((H - plotTop - bottomAxis) * 0.22 / auxMons.length))) : 0;
+    const auxTotalH = auxMons.length ? auxMons.length * (auxRowH + auxGap) : 0;
+    const plotH = Math.max(180, H - plotTop - bottomAxis - auxTotalH);
     const rowH = plotH / slice.length;
 
     sctx.fillStyle = pal.panel;
@@ -670,8 +802,8 @@
     sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(plotTop) + 0.5, Math.round(plotW), Math.round(plotH));
     drawCalibratedGrid(leftPad, plotTop, plotW, plotH, 7);
 
-    // Regla inferior calibrada 0–7 s con marcas mayores y menores
-    const axisY = Math.round(plotTop + plotH) + 0.5;
+    // Regla inferior calibrada 0–7 s (debajo de todos los paneles)
+    const axisY = Math.round(plotTop + plotH + auxTotalH) + 0.5;
     sctx.strokeStyle = pal.muted;
     sctx.lineWidth = 1;
     sctx.beginPath();
@@ -775,7 +907,7 @@
       if (cursorEl) cursorEl.textContent = `t = ${hoverSec.toFixed(2)}s${hoverInfo ? ' · ' + hoverInfo : ''}`;
     }
 
-    // Barra vertical de calibración clínica en el borde inferior derecho (ej. 120 µV)
+    // Barra vertical de calibración clínica EEG en el borde derecho del panel EEG
     const calX = leftPad + plotW + 64;
     const calBot = plotTop + plotH - 4;
     const calTop = Math.max(plotTop + 12, calBot - rowH);
@@ -788,7 +920,63 @@
     sctx.stroke();
     sctx.fillStyle = pal.muted;
     sctx.font = '600 9.5px "Cascadia Code", Consolas, monospace';
-    sctx.fillText(`${Math.round(fullScaleUv)} µV`, leftPad + plotW + 8, H - 4);
+    sctx.fillText(`${Math.round(fullScaleUv)} µV`, leftPad + plotW + 8, calBot - 2);
+
+    // ---- PANELES AUXILIARES APILADOS DEBAJO DEL EEG (IMU Movimiento · ExG · Fotodiodo · TTL) ----
+    auxMons.forEach((amon, aIdx) => {
+      const aTop = plotTop + plotH + auxGap + aIdx * (auxRowH + auxGap);
+      sctx.fillStyle = pal.panel;
+      sctx.fillRect(leftPad, aTop, plotW, auxRowH);
+      sctx.strokeStyle = pal.border;
+      sctx.lineWidth = 1;
+      sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(aTop) + 0.5, Math.round(plotW), Math.round(auxRowH));
+      drawCalibratedGrid(leftPad, aTop, plotW, auxRowH, 7);
+
+      const midY = aTop + auxRowH * 0.5;
+      sctx.strokeStyle = pal.mid;
+      sctx.beginPath(); sctx.moveTo(leftPad, Math.round(midY) + 0.5); sctx.lineTo(leftPad + plotW, Math.round(midY) + 0.5); sctx.stroke();
+
+      const aw = filterEegChannels(amon.waves || []);
+      const isImu = amon.modality === 'imu';
+      const title = isImu ? 'IMU MOV.' : (amon.modality === 'exg' ? 'ExG' : (amon.modality === 'photodiode' ? 'FOTOD.' : 'TTL'));
+      const scaleTxt = isImu ? 'ACC/GYR' : (amon.modality === 'digital' ? '0–1 TTL' : '500 µV');
+      const colors = isImu ? ['#34d399', '#2dd4bf', '#a7f3d0', '#38bdf8', '#60a5fa', '#93c5fd'] : ['#a78bfa', '#f59e0b', '#34d399'];
+
+      sctx.fillStyle = colors[0];
+      sctx.font = '700 9.5px "Cascadia Code", Consolas, monospace';
+      sctx.fillText(title, 12, aTop + 16);
+      sctx.fillStyle = pal.muted;
+      sctx.font = '500 9px "Cascadia Code", Consolas, monospace';
+      sctx.fillText(isImu ? 'Cabeza' : `${amon.live_hz || amon.srate || 0} Hz`, 12, aTop + 30);
+
+      const maxPlotCh = isImu ? Math.min(6, aw.length) : Math.min(3, aw.length);
+      for (let ci = 0; ci < maxPlotCh; ci++) {
+        const vals = aw[ci]?.values;
+        if (!vals || vals.length < 2) continue;
+        const st = calcStats(vals);
+        const halfR = isImu ? (ci < 3 ? 1.5 : 150.0) : (amon.modality === 'digital' ? 1.2 : 250.0);
+        const pts = new Array(vals.length);
+        for (let i = 0; i < vals.length; i++) {
+          const x = leftPad + (i / (vals.length - 1)) * plotW;
+          const normY = Math.max(-1, Math.min(1, (vals[i] - st.mean) / halfR));
+          pts[i] = [x, midY - normY * (auxRowH * 0.42)];
+        }
+        drawSmoothTrace(pts, colors[ci % colors.length], 1.05, 0, null, null);
+      }
+
+      // Indicador en vivo a la derecha (ej. movimiento en G o pico)
+      sctx.fillStyle = pal.muted;
+      sctx.font = '600 9.5px "Cascadia Code", Consolas, monospace';
+      sctx.fillText(scaleTxt, leftPad + plotW + 8, aTop + auxRowH - 8);
+      if (isImu && aw.length >= 3 && aw[0]?.values?.length) {
+        const lx = aw[0].values[aw[0].values.length - 1];
+        const ly = aw[1].values[aw[1].values.length - 1];
+        const lz = aw[2].values[aw[2].values.length - 1];
+        const dynG = Math.abs(Math.hypot(lx, ly, lz) - 1.0);
+        sctx.fillStyle = dynG > 0.25 ? '#ef4444' : '#34d399';
+        sctx.fillText(`${dynG.toFixed(2)} g`, leftPad + plotW + 8, aTop + 16);
+      }
+    });
   }
 
   async function pollLiveWaves() {
@@ -823,6 +1011,25 @@
         latestMonitor = res;
         window.Studio.setMonitoredUids?.(new Set((res.monitors || []).map(m => m.stream_uid)));
         activeScopeUid = uid;
+
+        // Auto-conectar señales auxiliares hermanas del mismo dispositivo (ej. IMU movimiento, Fotodiodo, ExG)
+        const known = window.Studio.knownStreams ? window.Studio.knownStreams() : [];
+        const mainMeta = known.find(s => s.uid === uid);
+        if (mainMeta && ['eeg', 'gaze'].includes(mainMeta.modality)) {
+          const pref = getDevicePrefix(mainMeta.name);
+          const siblings = known.filter(s =>
+            s.uid !== uid &&
+            getDevicePrefix(s.name) === pref &&
+            ['imu', 'exg', 'photodiode', 'digital'].includes(s.modality)
+          );
+          for (const sib of siblings) {
+            try {
+              const r2 = await (await api('api/lsl/monitor/start', 'POST', JSON.stringify({ uid: sib.uid, exclusive: false }))).json();
+              latestMonitor = r2;
+              window.Studio.setMonitoredUids?.(new Set((r2.monitors || []).map(m => m.stream_uid)));
+            } catch {}
+          }
+        }
       }
       $('stopMonitorBtn').hidden = !latestMonitor.connected;
       autoSelectMontageOnce(getActiveMon());

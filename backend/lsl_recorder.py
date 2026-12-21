@@ -33,12 +33,50 @@ def _safe_slug(s: str, fallback: str) -> str:
 
 
 def _classify_stream_modality(meta: dict) -> dict:
+    sname = str(meta.get("name") or "").lower()
+    stype = str(meta.get("type") or "").lower()
+    # Clasificación explícita de señales auxiliares Bitbrain/Tobii (IMU, ExG, Fotodiodo, DIN/DIO, Gaze)
+    if sname.endswith("_imu") or sname.endswith("_imu_left") or sname.endswith("_imu_right") or stype == "imu":
+        return {
+            "model_id": "bitbrain_imu",
+            "model_name": "IMU Movimiento (ACC · GYR · MAG)",
+            "modality": "imu",
+            "expected_srate": float(meta.get("nominal_srate") or 32.0),
+        }
+    if sname.endswith("_exg") or stype == "exg":
+        return {
+            "model_id": "bitbrain_exg",
+            "model_name": "ExG Bipolar (ECG · EMG · EOG)",
+            "modality": "exg",
+            "expected_srate": float(meta.get("nominal_srate") or 256.0),
+        }
+    if sname.endswith("_photodiode") or "photodiode" in stype:
+        return {
+            "model_id": "bitbrain_photodiode",
+            "model_name": "Fotodiodo Sync",
+            "modality": "photodiode",
+            "expected_srate": float(meta.get("nominal_srate") or 256.0),
+        }
+    if sname.endswith(("_din", "_dio", "_dout")) or stype in ("din", "dio", "digital"):
+        return {
+            "model_id": "bitbrain_digital",
+            "model_name": "Digital TTL (DIN/DIO)",
+            "modality": "digital",
+            "expected_srate": float(meta.get("nominal_srate") or 256.0),
+        }
     bb = classify_bitbrain_stream(meta)
     if bb:
         return bb
     tb = classify_tobii_stream(meta)
     if tb:
         return tb
+    if "gaze" in sname or "gaze" in stype or "tobii" in sname:
+        return {
+            "model_id": "tobii_gaze",
+            "model_name": "Eye Tracking (Mirada · Pupila)",
+            "modality": "gaze",
+            "expected_srate": float(meta.get("nominal_srate") or 60.0),
+        }
     return {
         "model_id": "generic_lsl",
         "model_name": meta.get("type") or "Stream LSL",
@@ -67,7 +105,7 @@ def _detrend_ac(arr: np.ndarray) -> np.ndarray:
 class RealLSLRecorder:
     """Grabador LSL real respaldado por `libs/lsl.dll` 1.18 y XDF 1.0 con monitor multipanel."""
 
-    MAX_MONITORS = 3
+    MAX_MONITORS = 8
 
     def __init__(self, recordings_dir: str | Path, dll_path: str | Path | None = None):
         self.recordings_dir = Path(recordings_dir).resolve()
@@ -162,6 +200,28 @@ class RealLSLRecorder:
                 labels = list(BITBRAIN_RING_CH) + (["sequenceNumber"] if nch == 6 else [])
             elif modality == "ring" and nch < len(BITBRAIN_RING_CH):
                 labels = list(BITBRAIN_RING_CH[:nch])
+            elif modality == "imu":
+                imu_def = ["ACC_X", "ACC_Y", "ACC_Z", "GYR_X", "GYR_Y", "GYR_Z", "MAG_X", "MAG_Y", "MAG_Z"]
+                if nch in (9, 10):
+                    labels = imu_def + (["sequenceNumber"] if nch == 10 else [])
+                elif nch in (6, 7):
+                    labels = imu_def[:6] + (["sequenceNumber"] if nch == 7 else [])
+                else:
+                    labels = imu_def[:nch]
+            elif modality == "exg":
+                has_sq = (nch > 1 and nch in (3, 10))
+                cnt = nch - 1 if has_sq else nch
+                labels = [f"ExG_{i + 1}" for i in range(cnt)] + (["sequenceNumber"] if has_sq else [])
+            elif modality == "photodiode":
+                labels = ["Photodiode"] + (["sequenceNumber"] if nch == 2 else [])
+            elif modality == "digital":
+                has_sq = (nch in (2, 4))
+                cnt = nch - 1 if has_sq else nch
+                labels = [f"TTL_{i + 1}" for i in range(cnt)] + (["sequenceNumber"] if has_sq else [])
+            elif modality == "gaze":
+                g9 = ["GazeX_L", "GazeY_L", "GazeX_R", "GazeY_R", "Pupil_L", "Pupil_R", "Valid_L", "Valid_R", "DevTS"]
+                g6 = ["GazeX", "GazeY", "Pupil_L", "Pupil_R", "Valid_L", "Valid_R"]
+                labels = g9[:nch] if nch >= 7 else g6[:nch]
             elif modality == "eeg" and nch in (32, 33):
                 labels = list(BITBRAIN_32_CH) + (["sequenceNumber"] if nch == 33 else [])
             elif modality == "eeg" and nch > 33:

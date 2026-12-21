@@ -133,6 +133,34 @@ class SimulatedBiometricDevice(IBiometricDevice):
                 except Exception:
                     qual_outlet = None
 
+        # Crear outlets auxiliares (IMU 9 ejes, ExG, Photodiode, DIN/DIO) igual que SennsLite V2.0
+        aux_outlets: list[tuple[Any, Any, float, int]] = []  # (spec, outlet, srate, block_n)
+        if self._lsl is not None:
+            enabled_set = set(self._signals)
+            for spec in self._profile.signals[1:]:
+                if spec.signal_id not in enabled_set:
+                    continue
+                try:
+                    aux_n = spec.channels + (1 if include_seq else 0)
+                    aux_type = (
+                        "IMU" if "imu" in spec.signal_id
+                        else ("ExG" if spec.signal_id == "exg"
+                              else ("Photodiode" if spec.signal_id == "photodiode"
+                                    else ("Digital" if spec.signal_id in ("din", "dio", "dout") else "Aux")))
+                    )
+                    aux_out = self._lsl.create_outlet(
+                        name=f"SIM_{self._name}{spec.lsl_suffix}",
+                        stype=aux_type,
+                        channel_count=aux_n,
+                        nominal_srate=float(spec.srate_hz),
+                        channel_format="float32",
+                        source_id=f"belap_sim_{self._id}_{spec.signal_id}",
+                    )
+                    self._outlets.append(aux_out)
+                    aux_outlets.append((spec, aux_out, float(spec.srate_hz), max(1, int(spec.samples_per_block))))
+                except Exception:
+                    pass
+
         # Estado fisiológico independiente por canal (ruido rosa 1/f + fases aleatorias + husos Alpha)
         self._eeg_rng_init = False
         self._pink_b0 = np.zeros(max(1, self._n_primary), dtype=np.float64)
@@ -157,6 +185,7 @@ class SimulatedBiometricDevice(IBiometricDevice):
                 rng.uniform(15.5, 23.5, size=max(1, self._n_primary)),  # Beta individual
             ])
             last_q_push = 0.0
+            aux_next_t = {spec.signal_id: 0.0 for spec, _, _, _ in aux_outlets}
             try:
                 while not self._stop_ev.is_set():
                     with self._lock:
@@ -168,6 +197,16 @@ class SimulatedBiometricDevice(IBiometricDevice):
                             row.append(float(seq))
                         if main_outlet is not None:
                             main_outlet.push_floats(row)
+
+                        # Emitir señales auxiliares (IMU 32 Hz, Fotodiodo 256 Hz, ExG 256 Hz, etc.)
+                        for spec, aux_out, aux_sr, _ in aux_outlets:
+                            sid = spec.signal_id
+                            if t + 1e-9 >= aux_next_t[sid]:
+                                arow = self._synthesize_aux_sample(spec, t, rng)
+                                if include_seq:
+                                    arow.append(float(seq))
+                                aux_out.push_floats(arow)
+                                aux_next_t[sid] += 1.0 / aux_sr
                         t += dt
 
                     seq += 1
@@ -261,6 +300,36 @@ class SimulatedBiometricDevice(IBiometricDevice):
                 sig += 12000.0 + 4.0 * t
             vals.append(float(sig))
         return vals
+
+    def _synthesize_aux_sample(self, spec: Any, t: float, rng: np.random.Generator) -> list[float]:
+        """Sintetiza señales auxiliares realistas (IMU movimiento cabeza, ExG, Fotodiodo, TTL)."""
+        sid = spec.signal_id
+        n = int(spec.channels)
+        if "imu" in sid:
+            # Simular postura estable + giro/cabeceo realista cada ~5.5 s para ver artefactos de movimiento
+            mov_env = math.exp(-0.5 * (((t % 5.5) - 2.6) / 0.28) ** 2)
+            ax = 0.04 * math.sin(2 * math.pi * 0.35 * t) + 0.35 * mov_env * math.sin(2 * math.pi * 1.8 * t) + float(rng.normal(0.0, 0.015))
+            ay = 0.03 * math.cos(2 * math.pi * 0.25 * t) + 0.22 * mov_env * math.cos(2 * math.pi * 1.4 * t) + float(rng.normal(0.0, 0.015))
+            az = 1.00 - 0.08 * mov_env + float(rng.normal(0.0, 0.015))
+            gx = 2.0 * math.sin(2 * math.pi * 0.4 * t) + 55.0 * mov_env * math.sin(2 * math.pi * 2.1 * t) + float(rng.normal(0.0, 0.8))
+            gy = 1.5 * math.cos(2 * math.pi * 0.3 * t) + 38.0 * mov_env * math.cos(2 * math.pi * 1.7 * t) + float(rng.normal(0.0, 0.8))
+            gz = 1.2 * math.sin(2 * math.pi * 0.2 * t) + 28.0 * mov_env + float(rng.normal(0.0, 0.7))
+            mx = 24.0 + 3.5 * mov_env + float(rng.normal(0.0, 0.3))
+            my = -12.0 + 2.5 * mov_env + float(rng.normal(0.0, 0.3))
+            mz = 41.0 - 2.0 * mov_env + float(rng.normal(0.0, 0.3))
+            return [ax, ay, az, gx, gy, gz, mx, my, mz][:n]
+        if sid == "photodiode":
+            # Pulso óptico limpio cada 4 s (simula flash de sincronización de estímulo en pantalla)
+            pulse = 350.0 if (t % 4.0) < 0.25 else 10.0
+            return [pulse + float(rng.normal(0.0, 2.0))] * n
+        if sid in ("din", "dio", "dout"):
+            bit = 1.0 if (t % 4.0) < 0.20 else 0.0
+            return [bit] * n
+        if sid == "exg":
+            # ECG / EMG bipolar realista
+            ecg = 180.0 * math.exp(-0.5 * (((t % 0.85) - 0.2) / 0.022) ** 2)
+            return [ecg + float(rng.normal(0.0, 6.0)) for _ in range(n)]
+        return [float(rng.normal(0.0, 5.0)) for _ in range(n)]
 
     def stop_streaming(self) -> None:
         self._stop_ev.set()
