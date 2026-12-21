@@ -39,6 +39,8 @@
   let selectedChName = null;
   let prefer2DForEeg = true;
   let scopeLightMode = false;
+  let scopePaused = false;
+  let pollInFlight = false;
 
   let scopeW = 640;
   let scopeH = 540;
@@ -524,6 +526,62 @@
     sctx.restore();
   }
 
+  /**
+   * Traza una serie calibrada en modo Barrido Clínico (estacionario tipo SennsLite con barra blanca
+   * vertical y brecha de borrado) o en modo Desplazar, respetando la ventana exacta de tiempo (5/7/10 s).
+   */
+  function drawClinicalSeries(vals, dispFs, visTotal, winSec, isSweep, leftPad, plotW, mapYFn, color, lineWidth) {
+    if (!vals || vals.length < 2) return null;
+    const fs = Math.max(4, Number(dispFs) || 64);
+    const nWin = Math.max(16, Math.round(fs * winSec));
+    const slice = vals.length > nWin ? vals.slice(vals.length - nWin) : vals;
+    const len = slice.length;
+
+    if (!isSweep || !visTotal || visTotal < 2) {
+      // Modo Desplazar (alineado a la derecha sobre la ventana exacta de winSec segundos)
+      const pts = new Array(len);
+      const startSlot = nWin - len;
+      for (let i = 0; i < len; i++) {
+        const x = leftPad + ((startSlot + i) / Math.max(1, nWin - 1)) * plotW;
+        pts[i] = [x, mapYFn(slice[i])];
+      }
+      drawSmoothTrace(pts, color, lineWidth, 0, null, null);
+      return { pts, cursorX: null, nWin, startSlot };
+    }
+
+    // Modo Barrido Clínico: cada muestra ocupa su slot fijo [0..nWin-1] en el eje 0..winSec
+    const firstGlobal = visTotal - len;
+    const cursorSlot = (((visTotal - 1) % nWin) + nWin) % nWin;
+    const gapSlots = Math.max(2, Math.round(nWin * 0.022));
+    const slotVals = new Array(nWin).fill(null);
+
+    for (let i = 0; i < len; i++) {
+      const slot = (((firstGlobal + i) % nWin) + nWin) % nWin;
+      // Dejar una pequeña brecha limpia delante del cursor de barrido
+      const ahead = ((slot - cursorSlot) + nWin) % nWin;
+      if (ahead > 0 && ahead <= gapSlots) continue;
+      slotVals[slot] = slice[i];
+    }
+
+    // Dibujar segmentos contiguos sin cruzar la pantalla en el salto de wrap
+    let seg = [];
+    for (let s = 0; s < nWin; s++) {
+      if (slotVals[s] !== null) {
+        const x = leftPad + (s / Math.max(1, nWin - 1)) * plotW;
+        seg.push([x, mapYFn(slotVals[s])]);
+      } else if (seg.length >= 2) {
+        drawSmoothTrace(seg, color, lineWidth, 0, null, null);
+        seg = [];
+      } else {
+        seg = [];
+      }
+    }
+    if (seg.length >= 2) drawSmoothTrace(seg, color, lineWidth, 0, null, null);
+
+    const cursorX = leftPad + (cursorSlot / Math.max(1, nWin - 1)) * plotW;
+    return { slotVals, cursorX, nWin };
+  }
+
   function drawScope() {
     if (!sctx || !scopeCanvas) return;
     syncCanvasSize();
@@ -564,6 +622,8 @@
     }
 
     const gain = Number($('scopeGainSel').value) || 1;
+    const winSec = Number($('scopeTimebaseSel')?.value) || 7;
+    const isSweep = ($('scopeModeSel')?.value || 'sweep') === 'sweep';
     const leftPad = 86;
     const rightPad = 78;
     const bottomAxis = 26;
@@ -571,8 +631,11 @@
 
     const hoverInPlot = hoverPt && hoverPt.x >= leftPad && hoverPt.x <= leftPad + plotW;
     const hoverFrac = hoverInPlot ? (hoverPt.x - leftPad) / plotW : null;
-    const hoverSec = hoverFrac != null ? hoverFrac * 7.0 : null;
+    const hoverSec = hoverFrac != null ? hoverFrac * winSec : null;
     const cursorEl = $('scopeCursorReadout');
+    if (!hoverInPlot && cursorEl) {
+      cursorEl.textContent = `${scopePaused ? 'PAUSADO · ' : ''}${winSec.toFixed(1)} s · ${isSweep ? 'Barrido' : 'Desplazar'}`;
+    }
 
     // ---- MODO ANILLO BIOMÉTRICO (3 subpaneles apilados GSR / BVP / ACC) ----
     if (activeMon.modality === 'ring') {
@@ -592,7 +655,7 @@
         sctx.strokeStyle = pal.border;
         sctx.lineWidth = 1;
         sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(top) + 0.5, Math.round(plotW), Math.round(panelH));
-        drawCalibratedGrid(leftPad, top, plotW, panelH, 7);
+        drawCalibratedGrid(leftPad, top, plotW, panelH, winSec);
 
         const midY = Math.round(top + panelH / 2) + 0.5;
         sctx.strokeStyle = pal.mid;
@@ -603,6 +666,7 @@
         sctx.fillText(p.title, 14, top + 18);
 
         let lastValStr = '';
+        let sweepCursorX = null;
         p.indices.forEach((ci, subIdx) => {
           const ch = activeMon.waves[ci];
           const q = (activeMon.quality || [])[ci];
@@ -617,24 +681,22 @@
           const st = calcStats(vals);
           const norm = Math.max(st.maxDev, 1e-6);
           const amp = (panelH / (p.indices.length === 1 ? 2.35 : 4.0)) * gain;
+          const mapY = v => dotY - Math.max(-panelH * 0.45, Math.min(panelH * 0.45, ((v - st.mean) / norm) * amp));
 
-          const pts = new Array(vals.length);
-          for (let i = 0; i < vals.length; i++) {
-            const x = leftPad + (i / (vals.length - 1)) * plotW;
-            const dy = Math.max(-panelH * 0.45, Math.min(panelH * 0.45, ((vals[i] - st.mean) / norm) * amp));
-            pts[i] = [x, dotY - dy];
-          }
-          drawSmoothTrace(pts, p.colors[subIdx % p.colors.length], p.indices.length === 1 ? 1.75 : 1.3, p.indices.length === 1 ? 4 : 0, p.fills[subIdx] ? top + panelH - 1 : null, p.fills[subIdx]);
+          const tr = drawClinicalSeries(
+            vals, activeMon.disp_fs || 32, activeMon.vis_samples_total || vals.length,
+            winSec, isSweep, leftPad, plotW, mapY,
+            p.colors[subIdx % p.colors.length], p.indices.length === 1 ? 1.35 : 1.15
+          );
+          if (tr?.cursorX != null) sweepCursorX = tr.cursorX;
           if (subIdx === 0) lastValStr = `${st.last.toFixed(2)} ${p.unit}`;
-
-          if (hoverFrac != null) {
-            const hi = Math.min(vals.length - 1, Math.max(0, Math.round(hoverFrac * (vals.length - 1))));
-            const [hx, hy] = pts[hi];
-            sctx.beginPath(); sctx.arc(hx, hy, 3, 0, Math.PI * 2);
-            sctx.fillStyle = '#ffffff'; sctx.fill();
-            if (subIdx === 0) summary.push(`${p.title}: ${vals[hi].toFixed(2)}`);
-          }
         });
+        if (sweepCursorX != null) {
+          const sx = Math.round(sweepCursorX) + 0.5;
+          sctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.75)' : 'rgba(255, 255, 255, 0.85)';
+          sctx.lineWidth = 1.2;
+          sctx.beginPath(); sctx.moveTo(sx, top); sctx.lineTo(sx, top + panelH); sctx.stroke();
+        }
 
         sctx.fillStyle = '#edf2f7';
         sctx.font = '600 10.5px "Cascadia Code", Consolas, monospace';
@@ -800,17 +862,18 @@
     sctx.strokeStyle = pal.border;
     sctx.lineWidth = 1;
     sctx.strokeRect(Math.round(leftPad) + 0.5, Math.round(plotTop) + 0.5, Math.round(plotW), Math.round(plotH));
-    drawCalibratedGrid(leftPad, plotTop, plotW, plotH, 7);
+    drawCalibratedGrid(leftPad, plotTop, plotW, plotH, winSec);
 
-    // Regla inferior calibrada 0–7 s (debajo de todos los paneles)
+    // Regla inferior calibrada 0..winSec s con marcas mayores y menores
     const axisY = Math.round(plotTop + plotH + auxTotalH) + 0.5;
     sctx.strokeStyle = pal.muted;
     sctx.lineWidth = 1;
     sctx.beginPath();
     sctx.moveTo(leftPad, axisY + 3);
     sctx.lineTo(leftPad + plotW, axisY + 3);
-    for (let tTick = 0; tTick <= 28; tTick++) {
-      const tx = Math.round(leftPad + (tTick / 28) * plotW) + 0.5;
+    const totalTicks = winSec * 4;
+    for (let tTick = 0; tTick <= totalTicks; tTick++) {
+      const tx = Math.round(leftPad + (tTick / totalTicks) * plotW) + 0.5;
       const isMajor = (tTick % 4 === 0);
       sctx.moveTo(tx, axisY + 3);
       sctx.lineTo(tx, axisY + (isMajor ? 8 : 6));
@@ -819,9 +882,9 @@
 
     sctx.fillStyle = pal.muted;
     sctx.font = '500 10px "Cascadia Code", Consolas, monospace';
-    for (let g = 0; g <= 7; g++) {
-      const gx = leftPad + (g / 7) * plotW;
-      sctx.fillText(String(g), g === 7 ? gx - 6 : gx - 3, H - 4);
+    for (let g = 0; g <= winSec; g++) {
+      const gx = leftPad + (g / winSec) * plotW;
+      sctx.fillText(String(g), g === winSec ? gx - 8 : gx - 3, H - 4);
     }
 
     // Escala calibrada fija en µV (sin auto-normalización engañosa por canal):
@@ -829,6 +892,7 @@
     const fullScaleUv = 120.0 / Math.max(gain, 0.1);
     const halfScaleUv = fullScaleUv * 0.5;
     let hoverInfo = '';
+    let eegSweepX = null;
 
     slice.forEach((ch, idx) => {
       const absIdx = pageStart + idx;
@@ -872,31 +936,44 @@
       if (vals.length < 2) return;
 
       const st = calcStats(vals);
-      const pts = new Array(vals.length);
-      for (let i = 0; i < vals.length; i++) {
-        const x = leftPad + (i / (vals.length - 1)) * plotW;
-        const uv = vals[i] - st.mean;
+      const mapY = v => {
+        const uv = v - st.mean;
         const normY = Math.max(-1.0, Math.min(1.0, uv / halfScaleUv));
-        pts[i] = [x, cy - normY * (rowH * 0.48)];
-      }
+        return cy - normY * (rowH * 0.48);
+      };
 
       const traceColor = isSel ? pal.traceSel : (q?.status === 'saturated' ? '#94a3b8' : (q?.status === 'bad' ? pal.traceBad : pal.traceDef));
-      // Trazo clínico nítido sin desenfoque neón (1.05 px) para distinguir cada cambio real
-      drawSmoothTrace(pts, traceColor, isSel ? 1.5 : 1.05, 0, null, null);
+      const tr = drawClinicalSeries(
+        vals, activeMon.disp_fs || 128, activeMon.vis_samples_total || vals.length,
+        winSec, isSweep, leftPad, plotW, mapY, traceColor, isSel ? 1.5 : 1.05
+      );
+      if (tr?.cursorX != null) eegSweepX = tr.cursorX;
 
       const rmsVal = q?.rms_uv != null ? Number(q.rms_uv) : st.rms;
       sctx.fillStyle = q?.status === 'bad' ? pal.traceBad : (isSel ? pal.labelSel : pal.rms);
       sctx.font = '500 9.5px "Cascadia Code", Consolas, monospace';
       sctx.fillText(`${rmsVal.toFixed(1)} µV`, leftPad + plotW + 8, cy + 3.2);
 
-      if (hoverInPlot && hoverPt.y >= rowTop && hoverPt.y <= rowTop + rowH) {
-        const hi = Math.min(vals.length - 1, Math.max(0, Math.round(hoverFrac * (vals.length - 1))));
-        const [hx, hy] = pts[hi];
-        sctx.beginPath(); sctx.arc(hx, hy, 2.8, 0, Math.PI * 2);
-        sctx.fillStyle = pal.dotHover; sctx.fill();
-        hoverInfo = `${chName}: ${(vals[hi] - st.mean).toFixed(1)} µV`;
+      if (hoverInPlot && hoverPt.y >= rowTop && hoverPt.y <= rowTop + rowH && tr) {
+        const slot = Math.min(tr.nWin - 1, Math.max(0, Math.round(hoverFrac * (tr.nWin - 1))));
+        const hv = tr.slotVals ? tr.slotVals[slot] : (tr.pts && slot >= (tr.startSlot || 0) ? vals[vals.length - tr.pts.length + (slot - (tr.startSlot || 0))] : null);
+        if (hv != null) {
+          const hx = leftPad + (slot / Math.max(1, tr.nWin - 1)) * plotW;
+          const hy = mapY(hv);
+          sctx.beginPath(); sctx.arc(hx, hy, 2.8, 0, Math.PI * 2);
+          sctx.fillStyle = pal.dotHover; sctx.fill();
+          hoverInfo = `${chName}: ${(hv - st.mean).toFixed(1)} µV`;
+        }
       }
     });
+
+    // Barra blanca vertical de barrido clínico (exactamente como SennsLite)
+    if (eegSweepX != null) {
+      const sx = Math.round(eegSweepX) + 0.5;
+      sctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.88)';
+      sctx.lineWidth = 1.25;
+      sctx.beginPath(); sctx.moveTo(sx, plotTop); sctx.lineTo(sx, plotTop + plotH); sctx.stroke();
+    }
 
     if (hoverInPlot) {
       const cx = Math.round(hoverPt.x) + 0.5;
@@ -950,18 +1027,24 @@
       sctx.fillText(isImu ? 'Cabeza' : `${amon.live_hz || amon.srate || 0} Hz`, 12, aTop + 30);
 
       const maxPlotCh = isImu ? Math.min(6, aw.length) : Math.min(3, aw.length);
+      let auxSweepX = null;
       for (let ci = 0; ci < maxPlotCh; ci++) {
         const vals = aw[ci]?.values;
         if (!vals || vals.length < 2) continue;
         const st = calcStats(vals);
         const halfR = isImu ? (ci < 3 ? 1.5 : 150.0) : (amon.modality === 'digital' ? 1.2 : 250.0);
-        const pts = new Array(vals.length);
-        for (let i = 0; i < vals.length; i++) {
-          const x = leftPad + (i / (vals.length - 1)) * plotW;
-          const normY = Math.max(-1, Math.min(1, (vals[i] - st.mean) / halfR));
-          pts[i] = [x, midY - normY * (auxRowH * 0.42)];
-        }
-        drawSmoothTrace(pts, colors[ci % colors.length], 1.05, 0, null, null);
+        const mapAuxY = v => midY - Math.max(-1, Math.min(1, (v - st.mean) / halfR)) * (auxRowH * 0.42);
+        const tr = drawClinicalSeries(
+          vals, amon.disp_fs || 32, amon.vis_samples_total || vals.length,
+          winSec, isSweep, leftPad, plotW, mapAuxY, colors[ci % colors.length], 1.05
+        );
+        if (tr?.cursorX != null) auxSweepX = tr.cursorX;
+      }
+      if (auxSweepX != null) {
+        const sx = Math.round(auxSweepX) + 0.5;
+        sctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.88)';
+        sctx.lineWidth = 1.2;
+        sctx.beginPath(); sctx.moveTo(sx, aTop); sctx.lineTo(sx, aTop + auxRowH); sctx.stroke();
       }
 
       // Indicador en vivo a la derecha (ej. movimiento en G o pico)
@@ -980,6 +1063,8 @@
   }
 
   async function pollLiveWaves() {
+    if (scopePaused || pollInFlight) return;
+    pollInFlight = true;
     try {
       const data = await (await api('api/lsl/live-waves')).json();
       latestMonitor = data;
@@ -996,7 +1081,9 @@
       renderCheckingDeviceList();
       renderAnatomyStage();
       drawScope();
-    } catch {}
+    } catch {} finally {
+      pollInFlight = false;
+    }
   }
 
   async function toggleMonitorStream(uid) {
@@ -1074,7 +1161,17 @@
   }
 
   ['vfNotchSel', 'vfPassSel', 'vfOrderSel'].forEach(id => { $(id).onchange = aplicarFiltrosVisuales; });
-  ['scopePageSel', 'scopeGainSel'].forEach(id => { $(id).onchange = drawScope; });
+  ['scopePageSel', 'scopeGainSel', 'scopeTimebaseSel', 'scopeModeSel'].forEach(id => {
+    if ($(id)) $(id).onchange = drawScope;
+  });
+  if ($('scopePauseBtn')) {
+    $('scopePauseBtn').onclick = () => {
+      scopePaused = !scopePaused;
+      $('scopePauseBtn').textContent = scopePaused ? 'Reanudar' : 'Pausar';
+      $('scopePauseBtn').classList.toggle('btn-primary', scopePaused);
+      drawScope();
+    };
+  }
   if ($('scopeBgToggleBtn')) {
     $('scopeBgToggleBtn').onclick = () => {
       scopeLightMode = !scopeLightMode;
@@ -1105,7 +1202,7 @@
         }
         const m = window.Studio.monitoredUids ? window.Studio.monitoredUids() : new Set();
         if (m.size > 0) pollLiveWaves();
-      }, 180);
+      }, 65);
     }
     requestAnimationFrame(() => {
       brain3d?.resize();

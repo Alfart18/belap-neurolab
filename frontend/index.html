@@ -264,12 +264,23 @@
                   <option value="12">Ch 13–24</option>
                   <option value="24">Ch 25–32</option>
                 </select>
-                <select id="scopeGainSel" title="Ganancia vertical">
-                  <option value="0.5">0.5×</option>
-                  <option value="1" selected>1×</option>
-                  <option value="2">2×</option>
-                  <option value="4">4×</option>
+                <select id="scopeTimebaseSel" title="Ventana de tiempo (segundos)">
+                  <option value="5">5 s</option>
+                  <option value="7" selected>7 s</option>
+                  <option value="10">10 s</option>
                 </select>
+                <select id="scopeModeSel" title="Modo de trazado del osciloscopio">
+                  <option value="sweep" selected>Barrido</option>
+                  <option value="scroll">Desplazar</option>
+                </select>
+                <select id="scopeGainSel" title="Escala vertical calibrada (µV)">
+                  <option value="0.25">480 µV</option>
+                  <option value="0.5">240 µV</option>
+                  <option value="1" selected>120 µV</option>
+                  <option value="2">60 µV</option>
+                  <option value="4">30 µV</option>
+                </select>
+                <button type="button" class="btn-sm" id="scopePauseBtn" title="Congelar / Reanudar señal para inspeccionar">Pausar</button>
                 <button type="button" class="btn-sm" id="scopeBgToggleBtn" title="Alternar lienzo oscuro/claro del osciloscopio">Lienzo: Oscuro</button>
               </div>
               <div class="row mono" style="gap:10px;font-size:11px;color:var(--muted)">

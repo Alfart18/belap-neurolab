@@ -233,6 +233,14 @@ class RealLSLRecorder:
         disp_nch = nch - 1 if has_seq_ch else nch
         disp_labels = labels[:disp_nch]
 
+        srate_nom = float(meta["nominal_srate"] or 0.0)
+        if srate_nom <= 0:
+            srate_nom = 256.0 if modality == "eeg" else (60.0 if modality == "gaze" else 32.0)
+        # Diezmado fijo determinista (128 Hz visual para EEG 256 Hz -> Nyquist 64 Hz para Notch 60 Hz limpio)
+        vis_step = max(1, int(round(srate_nom / 128.0))) if srate_nom > 140.0 else 1
+        disp_fs = srate_nom / float(vis_step)
+        buf_len = max(160, min(2048, int(round(disp_fs * 10.0))))
+
         stop_ev = Event()
         mon = {
             "uid": stream_uid,
@@ -242,9 +250,13 @@ class RealLSLRecorder:
             "model_id": meta.get("model_id", "generic_lsl"),
             "model_name": meta.get("model_name", meta["name"]),
             "srate": float(meta["nominal_srate"]),
+            "vis_step": vis_step,
+            "disp_fs": disp_fs,
+            "vis_samples_total": 0,
+            "vis_phase": 0,
             "has_seq_channel": has_seq_ch,
             "channels": disp_labels,
-            "waves": [deque(maxlen=256) for _ in range(disp_nch)],
+            "waves": [deque(maxlen=buf_len) for _ in range(disp_nch)],
             "quality": [{"label": lbl, "status": "wait", "level": 0, "rms_uv": None} for lbl in disp_labels],
             "stop_ev": stop_ev,
             "thread": None,
@@ -264,10 +276,9 @@ class RealLSLRecorder:
             expected_dt = (1.0 / mon["srate"]) if mon["srate"] > 0 else 0.0
             try:
                 while not stop_ev.is_set():
-                    samples, timestamps = inlet.pull_chunk(timeout=0.06, max_samples=128)
+                    samples, timestamps = inlet.pull_chunk(timeout=0.03, max_samples=128)
                     now = time.perf_counter()
                     if samples:
-                        step = max(1, len(samples) // 16)
                         with self._lock:
                             mon["last_wall"] = now
                             mon["samples_total"] += len(samples)
@@ -282,19 +293,28 @@ class RealLSLRecorder:
                                     prev_t = t_val
                                 mon["last_ts"] = prev_t
 
-                            for row in samples[::step]:
-                                for ci in range(min(disp_nch, len(row))):
-                                    try:
-                                        mon["waves"][ci].append(float(row[ci]))
-                                    except Exception:
-                                        pass
+                            vstep = mon["vis_step"]
+                            vphase = mon["vis_phase"]
+                            for row in samples:
+                                if vphase == 0:
+                                    for ci in range(min(disp_nch, len(row))):
+                                        try:
+                                            mon["waves"][ci].append(float(row[ci]))
+                                        except Exception:
+                                            pass
+                                    mon["vis_samples_total"] += 1
+                                vphase += 1
+                                if vphase >= vstep:
+                                    vphase = 0
+                            mon["vis_phase"] = vphase
 
-                            # Evaluar calidad real de 5 niveles por canal (paridad SennsLite V2.0)
+                            # Evaluar calidad real de 5 niveles por canal (últimos ~1.5 s)
+                            q_win = max(24, int(round(mon["disp_fs"] * 1.5)))
                             for ci in range(disp_nch):
                                 buf = list(mon["waves"][ci])
                                 if len(buf) < 12:
                                     continue
-                                arr = np.asarray(buf[-64:], dtype=np.float64)
+                                arr = np.asarray(buf[-q_win:], dtype=np.float64)
                                 if not np.all(np.isfinite(arr)):
                                     mon["quality"][ci] = {"label": disp_labels[ci], "status": "bad", "level": 3, "rms_uv": None}
                                     continue
@@ -393,10 +413,8 @@ class RealLSLRecorder:
             else list(range(len(ch_names)))
         )
 
-        # Frecuencia efectiva del buffer diezmado para filtros visuales en vivo
-        srate_nom = float(mon["srate"] or 256.0)
-        step = max(1, int(round(srate_nom / 64.0))) if srate_nom > 80.0 else 1
-        disp_fs = max(8.0, srate_nom / float(step))
+        # Frecuencia exacta del buffer visual (10 s completos)
+        disp_fs = float(mon.get("disp_fs") or 64.0)
 
         waves_out = []
         quality_out = []
@@ -427,6 +445,8 @@ class RealLSLRecorder:
             "model_id": mon["model_id"],
             "model_name": mon["model_name"],
             "srate": mon["srate"],
+            "disp_fs": round(disp_fs, 3),
+            "vis_samples_total": int(mon.get("vis_samples_total") or 0),
             "live_hz": mon["live_hz"],
             "samples_total": mon["samples_total"],
             "gap_count": mon["gap_count"],
