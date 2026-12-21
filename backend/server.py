@@ -23,7 +23,7 @@ from plotly.offline import get_plotlyjs
 from .adapters import AdapterRegistry, BitbrainLSLAdapter, TobiiProScreenAdapter, TobiiSparkBridgeManager
 from .batch_runner import procesar_item_lote
 from .eeg_analysis import ejecutar_pipeline_eeg, exportar_eeg_excel
-from .experiments import ExperimentManager, construir_cola_ejecucion
+from .experiments import ExperimentManager, construir_cola_ejecucion, importar_condiciones_csv
 from .exporter import consolidar_lote, exportar, listar_historial
 from .hal import (
     BITBRAIN_DEVICE_CATALOG,
@@ -322,6 +322,12 @@ def iniciar_servidor(
                     return self.servir_archivo(mf)
                 return self.respuesta("Estímulo no encontrado.", codigo=404)
 
+            if len(p) == 4 and p[:3] == ["api", "experiments", "runs"]:
+                rf = (exp_mgr.runs_dir / p[3]).resolve()
+                if exp_mgr.runs_dir in rf.parents and rf.is_file():
+                    return self.servir_archivo(rf)
+                return self.respuesta("Archivo de ejecución no encontrado.", codigo=404)
+
             if p[0] in ("css", "js", "assets"):
                 f = frontend_dir.joinpath(*p).resolve()
                 if frontend_dir in f.parents and f.is_file():
@@ -560,6 +566,9 @@ def iniciar_servidor(
                     if p[2] == "save":
                         saved = exp_mgr.save_experiment(req_json)
                         return self.json_resp({"ok": True, "experiment": saved, "items": exp_mgr.list_experiments()})
+                    if p[2] == "import-conditions":
+                        blocks = importar_condiciones_csv(str(req_json.get("csv_text") or ""))
+                        return self.json_resp({"ok": True, "bloques": blocks, "count": len(blocks)})
                     if p[2] == "delete":
                         exp_mgr.delete_experiment(str(req_json.get("id") or ""))
                         return self.json_resp({"ok": True, "items": exp_mgr.list_experiments()})

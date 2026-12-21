@@ -452,8 +452,15 @@
                   </div>
                 </div>
               </div>
-              <div class="row" style="margin-bottom:10px">
-                <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL activos con marcadores automáticos (STIM_START / STIM_END / SUB_EVENT)</label>
+              <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:14px">
+                <label class="switch-row"><input type="checkbox" id="expAutoLsl" checked> Grabar streams LSL con marcadores automáticos</label>
+                <label class="switch-row"><input type="checkbox" id="expPhotodiodeChk"> Cuadrado Fotodiodo (Sync &lt;1 ms)</label>
+                <select id="expPhotodiodeCorner" style="width:auto;padding:3px 7px;font-size:11.5px" title="Esquina del cuadrado de fotodiodo">
+                  <option value="top-right" selected>Sup. Derecha</option>
+                  <option value="bottom-right">Inf. Derecha</option>
+                  <option value="top-left">Sup. Izquierda</option>
+                  <option value="bottom-left">Inf. Izquierda</option>
+                </select>
               </div>
               <div class="row" style="padding:8px 10px;border-radius:4px;background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:10px;flex-wrap:wrap">
                 <span class="muted">Añadir bloque:</span>
@@ -462,7 +469,11 @@
                 <button type="button" class="btn-sm" data-add-blk="imagen">Imagen</button>
                 <button type="button" class="btn-sm" data-add-blk="video">Video</button>
                 <button type="button" class="btn-sm" data-add-blk="estimulo_texto">Texto</button>
+                <button type="button" class="btn-sm" data-add-blk="choice_2afc">Comparación 2AFC</button>
                 <button type="button" class="btn-sm" data-add-blk="cuestionario">Escala SAM</button>
+                <button type="button" class="btn-sm" data-add-blk="recall_form">Cuestionario Marca</button>
+                <button type="button" class="btn-sm btn-primary" id="expImportCsvBtn" title="Importar tabla de condiciones estilo PsychoPy (.csv)">Importar CSV</button>
+                <input type="file" id="expCsvInput" accept=".csv,.txt" hidden>
               </div>
               <div id="expBlocksTimeline" class="exp-timeline"></div>
               <div id="expStatusBar" class="status-bar" style="margin-top:12px">Selecciona un bloque para editar sus propiedades o pulsa Ejecutar.</div>
@@ -477,8 +488,16 @@
               <div id="expPropForm" hidden>
                 <label class="field-lbl">Nombre</label><input type="text" id="epNombre">
                 <div class="param-grid">
-                  <div><label class="field-lbl">Duración (s · 0 = manual)</label><input type="number" id="epDuracion" min="0" step="1" value="5"></div>
+                  <div><label class="field-lbl">Duración (s · 0 = manual)</label><input type="number" id="epDuracion" min="0" step="0.5" value="5"></div>
                   <div><label class="field-lbl">Marcador LSL</label><input type="text" id="epMarker"></div>
+                </div>
+                <div class="param-grid" style="margin-top:6px">
+                  <div><label class="field-lbl">Jitter mín (s · opc.)</label><input type="number" id="epJitterMin" min="0" step="0.1" placeholder="Ej. 1.5"></div>
+                  <div><label class="field-lbl">Jitter máx (s · opc.)</label><input type="number" id="epJitterMax" min="0" step="0.1" placeholder="Ej. 2.5"></div>
+                </div>
+                <div class="param-grid" style="margin-top:6px">
+                  <div><label class="field-lbl">Teclas RT (opc.)</label><input type="text" id="epAllowedKeys" placeholder="Ej. A,L o 1,2,3"></div>
+                  <div><label class="field-lbl">Tecla correcta (opc.)</label><input type="text" id="epCorrectKey" placeholder="Ej. A"></div>
                 </div>
                 <div style="margin-top:8px"><label class="switch-row"><input type="checkbox" id="epAvanzarTecla" checked> Avanzar con Espacio / clic</label></div>
                 <div style="margin-top:8px"><label class="field-lbl">Título</label><input type="text" id="epTitulo"></div>
@@ -512,6 +531,18 @@
                 <div id="epSurveyRow" style="margin-top:10px" hidden>
                   <label class="field-lbl">Preguntas (escala 1–9, una por línea)</label>
                   <textarea id="epSurveyLines" style="min-height:90px"></textarea>
+                </div>
+                <div id="ep2afcRow" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)" hidden>
+                  <label class="field-lbl">Comparación 2AFC (Izquierda vs Derecha · RT en ms)</label>
+                  <div class="param-grid" style="margin-top:4px">
+                    <div><label class="field-lbl">Opción A (tecla A / ←)</label><input type="text" id="epOptA" placeholder="Marca A"></div>
+                    <div><label class="field-lbl">Opción B (tecla L / →)</label><input type="text" id="epOptB" placeholder="Marca B"></div>
+                  </div>
+                  <div style="margin-top:6px"><label class="switch-row"><input type="checkbox" id="epSwapSides" checked> Contrabalancear lado Izq/Der entre participantes</label></div>
+                </div>
+                <div id="epRecallRow" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)" hidden>
+                  <label class="field-lbl">Ítems avanzados (formato: <code>tipo | pregunta | opciones</code>)</label>
+                  <textarea id="epRecallLines" rows="5" style="min-height:96px;font-family:monospace;font-size:11px" placeholder="texto | ¿Qué marcas recuerdas haber visto?&#10;slider | ¿Cuánto te gustó el comercial? (0–100)&#10;likert5 | Intención de compra (1–5)&#10;choice | ¿Conocías la marca? | Sí, No, No estoy seguro"></textarea>
                 </div>
               </div>
             </aside>
@@ -1575,6 +1606,7 @@
     <div class="row"><span class="mono" id="plCountdown" style="color:#7dd3fc"></span><button type="button" class="btn-sm btn-danger" id="plAbortBtn">Finalizar (Esc)</button></div>
   </div>
   <div id="plStage" class="player-stage"></div>
+  <div id="plPhotodiodeSquare" hidden style="position:fixed;z-index:200;width:64px;height:64px;background:#000000;border:1px solid #333;pointer-events:none"></div>
 </div>
 
 <!-- Drawer Historial -->

@@ -6,6 +6,8 @@ almacenamiento de estímulos locales y registro de respuestas del participante.
 from __future__ import annotations
 
 from datetime import datetime
+import csv
+import io
 import json
 from pathlib import Path
 import random
@@ -146,8 +148,9 @@ def construir_cola_ejecucion(
     if not orden:
         orden = "aleatorio" if exp.get("aleatorizar_estimulos") else "secuencial"
 
-    stim_types = {"video", "imagen", "estimulo_texto"}
+    stim_types = {"video", "imagen", "estimulo_texto", "choice_2afc"}
     stim_positions = [i for i, b in enumerate(blks) if b.get("tipo") in stim_types]
+    rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
 
     if len(stim_positions) > 1 and orden in ("aleatorio", "contrabalanceado"):
         stims = [blks[i] for i in stim_positions]
@@ -155,10 +158,22 @@ def construir_cola_ejecucion(
             perm = generar_orden_contrabalanceado(len(stims), participant_id)
         else:
             perm = list(range(len(stims)))
-            rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
             rng.shuffle(perm)
         for pos, p_idx in zip(stim_positions, perm):
             blks[pos] = dict(stims[p_idx])
+
+    # Resolver Jitter aleatorio (estilo PsychoPy) y contrabalanceo Izq/Der en 2AFC
+    p_idx_seed = _participant_seed_index(participant_id)
+    for t_i, b in enumerate(blks):
+        j_min = float(b.get("jitter_min_s") or 0.0)
+        j_max = float(b.get("jitter_max_s") or 0.0)
+        if j_max > j_min and j_min >= 0.0:
+            drawn = round(rng.uniform(j_min, j_max), 3)
+            b["duracion_s"] = drawn
+            b["jitter_applied_s"] = drawn
+        if b.get("tipo") == "choice_2afc" and b.get("swap_sides", True):
+            swapped = ((p_idx_seed + t_i) % 2) == 1
+            b["sides_swapped"] = swapped
 
     washout_enabled = bool(exp.get("washout_enabled", False))
     washout_dur = max(1.0, float(exp.get("washout_duracion_s") or 7.0))
@@ -187,6 +202,67 @@ def construir_cola_ejecucion(
             seen_stim += 1
         queue.append(b)
     return queue
+
+
+def importar_condiciones_csv(csv_text: str) -> list[dict]:
+    """Importa un archivo de condiciones estilo PsychoPy (.csv) y genera bloques de estímulo."""
+    text = str(csv_text or "").lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("El archivo CSV de condiciones está vacío.")
+    # Detectar delimitador (coma o punto y coma)
+    first_line = text.splitlines()[0]
+    delim = ";" if (first_line.count(";") > first_line.count(",")) else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delim)
+    if not reader.fieldnames:
+        raise ValueError("El CSV debe incluir fila de encabezados (ej. nombre, tipo, duracion_s, marker).")
+
+    blocks: list[dict] = []
+    for idx, raw_row in enumerate(reader, start=1):
+        row = {str(k or "").strip().lower(): str(v or "").strip() for k, v in raw_row.items()}
+        if not any(row.values()):
+            continue
+        tipo = row.get("tipo") or row.get("type") or "estimulo_texto"
+        if tipo not in ("instrucciones", "baseline", "imagen", "video", "estimulo_texto", "cuestionario", "choice_2afc", "recall_form"):
+            tipo = "estimulo_texto"
+        nombre = row.get("nombre") or row.get("name") or f"Ensayo {idx}"
+        dur = float(row.get("duracion_s") or row.get("duration") or (0 if tipo in ("cuestionario", "recall_form", "choice_2afc") else 5))
+        base_mk = row.get("marker") or row.get("id") or _safe_id(nombre).upper()
+        # Inyectar metadatos de condiciones estilo PsychoPy (marca, condicion, categoria) en el marcador
+        meta_parts = []
+        for mk_col in ("marca", "brand", "condicion", "condition", "categoria", "category"):
+            if row.get(mk_col):
+                meta_parts.append(f"{mk_col}={_safe_id(row[mk_col])}")
+        full_marker = f"{base_mk}|{'|'.join(meta_parts)}" if meta_parts else base_mk
+
+        blk: dict = {
+            "id": f"csv_{idx}_{secrets.token_hex(2)}",
+            "tipo": tipo,
+            "nombre": nombre,
+            "duracion_s": dur,
+            "avanzar_tecla": row.get("avanzar_tecla", "true").lower() not in ("0", "false", "no"),
+            "titulo": row.get("titulo") or row.get("title") or nombre,
+            "texto": row.get("texto") or row.get("text") or "",
+            "marker": full_marker[:96],
+        }
+        if row.get("jitter_min_s") and row.get("jitter_max_s"):
+            blk["jitter_min_s"] = float(row["jitter_min_s"])
+            blk["jitter_max_s"] = float(row["jitter_max_s"])
+        if row.get("allowed_keys") or row.get("teclas"):
+            blk["allowed_keys"] = row.get("allowed_keys") or row.get("teclas")
+        if row.get("correct_key") or row.get("correcta"):
+            blk["correct_key"] = row.get("correct_key") or row.get("correcta")
+        if tipo == "choice_2afc":
+            blk["option_a"] = row.get("option_a") or row.get("opcion_a") or "Opción A"
+            blk["option_b"] = row.get("option_b") or row.get("opcion_b") or "Opción B"
+            blk["swap_sides"] = True
+        if tipo == "video":
+            blk["video_id"] = _safe_id(row.get("video_id") or base_mk)
+            blk["sub_eventos"] = normalizar_sub_eventos(row.get("sub_eventos") or "")
+        blocks.append(blk)
+
+    if not blocks:
+        raise ValueError("No se encontraron filas válidas en el CSV de condiciones.")
+    return blocks
 
 
 DEFAULT_EXPERIMENT = {
@@ -296,6 +372,10 @@ class ExperimentManager:
                 b["sub_eventos"] = normalizar_sub_eventos(b.get("sub_eventos"))
             clean_blocks.append(b)
 
+        corner = str(exp.get("photodiode_corner") or "top-right").strip().lower()
+        if corner not in ("top-left", "top-right", "bottom-left", "bottom-right"):
+            corner = "top-right"
+
         payload = {
             "id": exp_id,
             "nombre": str(exp.get("nombre") or "Experimento sin título").strip(),
@@ -305,6 +385,9 @@ class ExperimentManager:
             "washout_enabled": bool(exp.get("washout_enabled", False)),
             "washout_duracion_s": max(1.0, float(exp.get("washout_duracion_s") or 7.0)),
             "washout_texto": str(exp.get("washout_texto") or "Descanso breve · Mantén la mirada en la cruz central.").strip(),
+            "photodiode_enabled": bool(exp.get("photodiode_enabled", False)),
+            "photodiode_corner": corner,
+            "photodiode_size_px": max(28, min(140, int(exp.get("photodiode_size_px") or 64))),
             "grabar_lsl_auto": bool(exp.get("grabar_lsl_auto", True)),
             "bloques": clean_blocks,
             "actualizado": datetime.now().isoformat(timespec="seconds"),
@@ -333,23 +416,68 @@ class ExperimentManager:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         part = _safe_id(run_data.get("participant") or "P001")
         exp_id = _safe_id(run_data.get("experiment_id") or "exp")
-        fname = f"run_{part}_{exp_id}_{stamp}.json"
+        stem = f"run_{part}_{exp_id}_{stamp}"
+        fname = f"{stem}.json"
+        csv_name = f"{stem}_trials.csv"
         target = self.runs_dir / fname
+        csv_target = self.runs_dir / csv_name
+
         run_data["saved_at"] = datetime.now().isoformat(timespec="seconds")
+        run_data["trials_csv"] = csv_name
+
+        # Exportar log Trial-by-Trial estilo PsychoPy listo para R / SPSS / JASP
+        trials = run_data.get("trials") or []
+        cols = [
+            "participant", "experiment_id", "xdf_file", "trial_idx", "block_id", "block_type",
+            "nombre", "marker", "duration_planned_s", "jitter_s", "key_pressed", "rt_ms",
+            "correct", "choice_selected", "sides_swapped", "answers_json", "started_at",
+        ]
+        with csv_target.open("w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=cols)
+            w.writeheader()
+            for idx, tr in enumerate(trials, start=1):
+                w.writerow({
+                    "participant": run_data.get("participant", ""),
+                    "experiment_id": run_data.get("experiment_id", ""),
+                    "xdf_file": run_data.get("xdf_file", ""),
+                    "trial_idx": tr.get("trial_idx", idx),
+                    "block_id": tr.get("block_id", ""),
+                    "block_type": tr.get("block_type", ""),
+                    "nombre": tr.get("nombre", ""),
+                    "marker": tr.get("marker", ""),
+                    "duration_planned_s": tr.get("duration_planned_s", ""),
+                    "jitter_s": tr.get("jitter_s", ""),
+                    "key_pressed": tr.get("key_pressed", ""),
+                    "rt_ms": tr.get("rt_ms", ""),
+                    "correct": tr.get("correct", ""),
+                    "choice_selected": tr.get("choice_selected", ""),
+                    "sides_swapped": tr.get("sides_swapped", ""),
+                    "answers_json": json.dumps(tr.get("answers"), ensure_ascii=False) if tr.get("answers") is not None else "",
+                    "started_at": tr.get("started_at", ""),
+                })
+
         target.write_text(json.dumps(run_data, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"file_name": fname, "path": str(target)}
+        return {
+            "file_name": fname,
+            "path": str(target),
+            "trials_csv": csv_name,
+            "trials_csv_url": f"api/experiments/runs/{csv_name}",
+        }
 
     def list_runs(self) -> list[dict]:
         items = []
         for p in sorted(self.runs_dir.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:40]:
             try:
                 d = json.loads(p.read_text(encoding="utf-8"))
+                tcsv = d.get("trials_csv") or ""
                 items.append({
                     "file_name": p.name,
                     "participant": d.get("participant", "—"),
                     "experiment_name": d.get("experiment_name", "—"),
                     "xdf_file": d.get("xdf_file") or "",
                     "surveys": len(d.get("surveys") or []),
+                    "trials": len(d.get("trials") or []),
+                    "trials_csv_url": f"api/experiments/runs/{tcsv}" if tcsv else "",
                     "saved_at": d.get("saved_at", ""),
                 })
             except Exception:

@@ -186,6 +186,8 @@ class SimulatedBiometricDevice(IBiometricDevice):
             ])
             last_q_push = 0.0
             aux_next_t = {spec.signal_id: 0.0 for spec, _, _, _ in aux_outlets}
+            block_dur = block_n * dt
+            next_wake = time.perf_counter()
             try:
                 while not self._stop_ev.is_set():
                     with self._lock:
@@ -210,14 +212,19 @@ class SimulatedBiometricDevice(IBiometricDevice):
                         t += dt
 
                     seq += 1
-                    now = time.monotonic()
+                    now = time.perf_counter()
                     if qual_outlet is not None and (now - last_q_push) >= 1.0:
                         q_vec = [float(v) for v in (q_snap[:3] if self._profile.device_type == "bth_ring" else q_snap)]
                         qual_outlet.push_floats(q_vec)
                         last_q_push = now
 
-                    sleep_s = block_n * dt
-                    self._stop_ev.wait(timeout=max(0.005, sleep_s))
+                    # Reloj monotónico compensado sin deriva (elimina micro-pausas del timer Windows)
+                    next_wake += block_dur
+                    rem = next_wake - time.perf_counter()
+                    if rem > 0.002:
+                        self._stop_ev.wait(timeout=rem)
+                    elif rem < -0.25:
+                        next_wake = time.perf_counter()
             finally:
                 for out in self._outlets:
                     try:

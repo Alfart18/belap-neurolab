@@ -27,6 +27,36 @@
   let playerRafHandle = null;
   let playerPreloadCache = new Map();
   let currentStepEnded = false;
+  let currentStepStartPerf = 0;
+  let currentTrialRecord = null;
+  let photodiodeFlashTimer = null;
+
+  function setupPhotodiodeOverlay() {
+    const sq = $('plPhotodiodeSquare');
+    if (!sq) return;
+    const enabled = !!currentExp?.photodiode_enabled;
+    sq.hidden = !enabled;
+    if (!enabled) return;
+    const corner = currentExp?.photodiode_corner || 'top-right';
+    const sz = Number(currentExp?.photodiode_size_px || 64);
+    sq.style.width = `${sz}px`;
+    sq.style.height = `${sz}px`;
+    sq.style.background = '#000000';
+    sq.style.top = corner.startsWith('top') ? '52px' : 'auto';
+    sq.style.bottom = corner.startsWith('bottom') ? '8px' : 'auto';
+    sq.style.left = corner.endsWith('left') ? '8px' : 'auto';
+    sq.style.right = corner.endsWith('right') ? '8px' : 'auto';
+  }
+
+  function flashPhotodiode(ms = 120) {
+    const sq = $('plPhotodiodeSquare');
+    if (!sq || sq.hidden) return;
+    sq.style.background = '#ffffff';
+    if (photodiodeFlashTimer) clearTimeout(photodiodeFlashTimer);
+    photodiodeFlashTimer = setTimeout(() => {
+      if (sq) sq.style.background = '#000000';
+    }, ms);
+  }
 
   function setExpStatus(msg, isErr = false) {
     const el = $('expStatusBar');
@@ -97,22 +127,33 @@
             <strong style="font-size:12px">${escapeHtml(r.participant)} · ${escapeHtml(r.experiment_name)}</strong>
             <span class="muted mono" style="font-size:11px">${r.surveys} encuestas${r.xdf_file ? ' · ' + escapeHtml(r.xdf_file) : ''}</span>
           `;
-          if (r.xdf_file) {
+          if (r.xdf_file || r.trials_csv_url) {
             const acts = document.createElement('div');
             acts.className = 'row';
-            const btnEeg = document.createElement('button');
-            btnEeg.type = 'button'; btnEeg.className = 'btn-sm btn-primary';
-            btnEeg.textContent = 'Análisis EEG';
-            btnEeg.onclick = () => window.Studio.analizarEegDesdeGrabacion?.(r.xdf_file);
+            acts.style.flexWrap = 'wrap';
+            if (r.trials_csv_url) {
+              const aCsv = document.createElement('a');
+              aCsv.className = 'btn btn-sm';
+              aCsv.href = r.trials_csv_url;
+              aCsv.download = '';
+              aCsv.textContent = 'Log CSV';
+              acts.append(aCsv);
+            }
+            if (r.xdf_file) {
+              const btnEeg = document.createElement('button');
+              btnEeg.type = 'button'; btnEeg.className = 'btn-sm btn-primary';
+              btnEeg.textContent = 'Análisis EEG';
+              btnEeg.onclick = () => window.Studio.analizarEegDesdeGrabacion?.(r.xdf_file);
 
-            const btnRes = document.createElement('button');
-            btnRes.type = 'button'; btnRes.className = 'btn-sm';
-            btnRes.textContent = 'Resultados';
-            btnRes.onclick = async () => {
-              const an = await (await api('api/lsl/analyze', 'POST', JSON.stringify({ file_name: r.xdf_file }))).json();
-              await window.Studio.abrirInformeEnEstudio(an.report_id, an.data_url, an.url, an.excel, an.pdf);
-            };
-            acts.append(btnEeg, btnRes);
+              const btnRes = document.createElement('button');
+              btnRes.type = 'button'; btnRes.className = 'btn-sm';
+              btnRes.textContent = 'Resultados';
+              btnRes.onclick = async () => {
+                const an = await (await api('api/lsl/analyze', 'POST', JSON.stringify({ file_name: r.xdf_file }))).json();
+                await window.Studio.abrirInformeEnEstudio(an.report_id, an.data_url, an.url, an.excel, an.pdf);
+              };
+              acts.append(btnEeg, btnRes);
+            }
             d.append(acts);
           }
           runsEl.append(d);
@@ -137,6 +178,8 @@
       $('expOrderSel').value = orden;
       $('expWashoutChk').checked = !!currentExp.washout_enabled;
       $('expWashoutDur').value = Number(currentExp.washout_duracion_s || 7);
+      if ($('expPhotodiodeChk')) $('expPhotodiodeChk').checked = !!currentExp.photodiode_enabled;
+      if ($('expPhotodiodeCorner')) $('expPhotodiodeCorner').value = currentExp.photodiode_corner || 'top-right';
       renderTimelineExp();
       renderPropiedades();
       $('expLibraryList').querySelectorAll('.exp-block-card').forEach(el => {
@@ -245,6 +288,10 @@
     $('epNombre').value = b.nombre || '';
     $('epDuracion').value = Number(b.duracion_s || 0);
     $('epMarker').value = b.marker || '';
+    $('epJitterMin').value = b.jitter_min_s != null ? b.jitter_min_s : '';
+    $('epJitterMax').value = b.jitter_max_s != null ? b.jitter_max_s : '';
+    $('epAllowedKeys').value = b.allowed_keys || '';
+    $('epCorrectKey').value = b.correct_key || '';
     $('epAvanzarTecla').checked = b.avanzar_tecla !== false;
     $('epTitulo').value = b.titulo || '';
     $('epTexto').value = b.texto || '';
@@ -269,6 +316,42 @@
       const qs = b.preguntas || [];
       $('epSurveyLines').value = qs.map(q => q.texto).join('\n');
     }
+
+    const is2afc = (b.tipo === 'choice_2afc');
+    if ($('ep2afcRow')) {
+      $('ep2afcRow').hidden = !is2afc;
+      if (is2afc) {
+        $('epOptA').value = b.option_a || 'Marca A';
+        $('epOptB').value = b.option_b || 'Marca B';
+        $('epSwapSides').checked = b.swap_sides !== false;
+      }
+    }
+
+    const isRecall = (b.tipo === 'recall_form');
+    if ($('epRecallRow')) {
+      $('epRecallRow').hidden = !isRecall;
+      if (isRecall) {
+        const items = b.items || [];
+        $('epRecallLines').value = items.map(it =>
+          it.tipo === 'choice'
+            ? `choice | ${it.texto} | ${(it.opciones || []).join(', ')}`
+            : `${it.tipo} | ${it.texto}`
+        ).join('\n');
+      }
+    }
+  }
+
+  function parseRecallLines(raw) {
+    return String(raw || '').split('\n').map(l => l.trim()).filter(Boolean).map((line, i) => {
+      const parts = line.split('|').map(s => s.trim());
+      const tRaw = (parts[0] || 'texto').toLowerCase();
+      const tipo = ['texto', 'slider', 'likert5', 'likert7', 'choice'].includes(tRaw) ? tRaw : 'texto';
+      const texto = parts[1] || parts[0] || `Pregunta ${i + 1}`;
+      const opciones = tipo === 'choice'
+        ? (parts[2] || 'Sí, No').split(',').map(s => s.trim()).filter(Boolean)
+        : undefined;
+      return { id: `item_${i + 1}`, tipo, texto, opciones };
+    });
   }
 
   function syncPropiedadesABloque() {
@@ -277,6 +360,12 @@
     b.nombre = $('epNombre').value.trim() || 'Bloque';
     b.duracion_s = Math.max(0, Number($('epDuracion').value) || 0);
     b.marker = $('epMarker').value.trim();
+    const jMin = $('epJitterMin').value === '' ? null : Math.max(0, Number($('epJitterMin').value));
+    const jMax = $('epJitterMax').value === '' ? null : Math.max(0, Number($('epJitterMax').value));
+    if (jMin !== null && jMax !== null && jMax > jMin) { b.jitter_min_s = jMin; b.jitter_max_s = jMax; }
+    else { delete b.jitter_min_s; delete b.jitter_max_s; }
+    b.allowed_keys = $('epAllowedKeys').value.trim();
+    b.correct_key = $('epCorrectKey').value.trim();
     b.avanzar_tecla = $('epAvanzarTecla').checked;
     b.titulo = $('epTitulo').value;
     b.texto = $('epTexto').value;
@@ -287,10 +376,19 @@
       const lines = $('epSurveyLines').value.split('\n').map(l => l.trim()).filter(Boolean);
       b.preguntas = lines.map((txt, i) => ({ id: 'q' + (i + 1), texto: txt, min: 1, max: 9 }));
     }
+    if (b.tipo === 'choice_2afc') {
+      b.option_a = $('epOptA').value.trim() || 'Marca A';
+      b.option_b = $('epOptB').value.trim() || 'Marca B';
+      b.swap_sides = $('epSwapSides').checked;
+    }
+    if (b.tipo === 'recall_form') {
+      b.items = parseRecallLines($('epRecallLines').value);
+    }
     renderTimelineExp();
   }
 
-  ['epNombre', 'epDuracion', 'epMarker', 'epAvanzarTecla', 'epTitulo', 'epTexto', 'epSurveyLines', 'epVideoId'].forEach(id => {
+  ['epNombre', 'epDuracion', 'epMarker', 'epJitterMin', 'epJitterMax', 'epAllowedKeys', 'epCorrectKey', 'epAvanzarTecla', 'epTitulo', 'epTexto', 'epSurveyLines', 'epVideoId', 'epOptA', 'epOptB', 'epSwapSides', 'epRecallLines'].forEach(id => {
+    if (!$(id)) return;
     $(id).oninput = syncPropiedadesABloque;
     $(id).onchange = syncPropiedadesABloque;
   });
@@ -409,6 +507,11 @@
         imagen: { nombre: `Imagen ${n}`, duracion_s: 6, avanzar_tecla: true, titulo: '', texto: '', marker: `IMG_${n}` },
         video: { nombre: `Comercial ${n}`, duracion_s: 0, avanzar_tecla: false, titulo: '', texto: '', marker: `COM_${n}`, video_id: `COM_${n}`, sub_eventos: [] },
         estimulo_texto: { nombre: `Estímulo ${n}`, duracion_s: 6, avanzar_tecla: true, titulo: `Estímulo ${n}`, texto: 'Contenido visual o pregunta en pantalla.', marker: `STIM_${n}` },
+        choice_2afc: {
+          nombre: `Comparación 2AFC ${n}`, duracion_s: 0, avanzar_tecla: false,
+          titulo: '¿Qué opción prefieres?', texto: 'Elige con clic o teclas A (Izquierda) / L (Derecha).',
+          option_a: 'Marca A', option_b: 'Marca B', swap_sides: true, marker: `CHOICE_2AFC_${n}`,
+        },
         cuestionario: {
           nombre: `Encuesta SAM ${n}`, duracion_s: 0, avanzar_tecla: false, titulo: 'Evaluación subjetiva',
           preguntas: [
@@ -416,6 +519,17 @@
             { id: 'activacion', texto: 'Activación emocional (1 = Calmado · 9 = Muy excitado)', min: 1, max: 9 },
           ],
           marker: `SAM_${n}`,
+        },
+        recall_form: {
+          nombre: `Cuestionario Marca ${n}`, duracion_s: 0, avanzar_tecla: false,
+          titulo: 'Recordación y Actitud hacia la Marca',
+          items: [
+            { id: 'item_1', tipo: 'texto', texto: '¿Qué marcas recuerdas haber visto en los comerciales?' },
+            { id: 'item_2', tipo: 'slider', texto: '¿Cuánto te gustó el comercial? (0 = Nada · 100 = Muchísimo)' },
+            { id: 'item_3', tipo: 'likert5', texto: 'Intención de compra de la marca (1 = Nula · 5 = Muy alta)' },
+            { id: 'item_4', tipo: 'choice', texto: '¿Conocías previamente esta marca?', opciones: ['Sí', 'No', 'No estoy seguro'] },
+          ],
+          marker: `RECALL_${n}`,
         },
       };
       currentExp.bloques.push({ id: 'blk_' + Date.now(), tipo, ...(defaults[tipo] || defaults.estimulo_texto) });
@@ -454,12 +568,34 @@
     currentExp.aleatorizar_estimulos = currentExp.orden_estimulos === 'aleatorio';
     currentExp.washout_enabled = $('expWashoutChk').checked;
     currentExp.washout_duracion_s = Math.max(1, Number($('expWashoutDur').value) || 7);
+    currentExp.photodiode_enabled = !!$('expPhotodiodeChk')?.checked;
+    currentExp.photodiode_corner = $('expPhotodiodeCorner')?.value || 'top-right';
     const res = await (await api('api/experiments/save', 'POST', JSON.stringify(currentExp))).json();
     currentExp = res.experiment;
     setExpStatus(`Protocolo '${currentExp.nombre}' guardado.`);
     await cargarBiblioteca();
   }
   $('expSaveBtn').onclick = () => guardarExperimentoActual().catch(e => setExpStatus(e.message, true));
+
+  if ($('expImportCsvBtn') && $('expCsvInput')) {
+    $('expImportCsvBtn').onclick = () => $('expCsvInput').click();
+    $('expCsvInput').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const csv_text = await f.text();
+        const res = await (await api('api/experiments/import-conditions', 'POST', JSON.stringify({ csv_text }))).json();
+        if (!currentExp) currentExp = { id: 'estudio_csv_' + Date.now(), nombre: f.name.replace(/\.[^.]+$/, ''), bloques: [] };
+        currentExp.bloques = [...(currentExp.bloques || []), ...(res.bloques || [])];
+        selectedBlkIdx = currentExp.bloques.length - 1;
+        renderTimelineExp();
+        renderPropiedades();
+        setExpStatus(`Importados ${res.count} bloque(s) desde '${f.name}' (Conditions File estilo PsychoPy).`);
+      } catch (err) {
+        setExpStatus('Error importando CSV de condiciones: ' + err.message, true);
+      }
+      e.target.value = '';
+    };
+  }
 
   // ==================== PRECARGA Y REPRODUCTOR AUDIOVISUAL ====================
   async function inyectarMarkerSeguro(label) {
@@ -585,11 +721,13 @@
       started_at: new Date().toISOString(),
       events: [],
       surveys: [],
+      trials: [],
       xdf_file: null,
     };
 
     $('plExpTitle').textContent = `${currentExp.nombre} · ${part}`;
     $('plRecBadge').hidden = !playerAutoLslStarted;
+    setupPhotodiodeOverlay();
     $('expPlayerOverlay').hidden = false;
     try { await document.documentElement.requestFullscreen?.(); } catch {}
     await inyectarMarkerSeguro('EXP_START:' + currentExp.id);
@@ -604,7 +742,25 @@
     }
     playerIdx = idx;
     currentStepEnded = false;
+    currentStepStartPerf = performance.now();
     const b = playerQueue[idx];
+    currentTrialRecord = {
+      trial_idx: idx + 1,
+      block_id: b.id || `blk_${idx + 1}`,
+      block_type: b.tipo,
+      nombre: b.nombre || '',
+      marker: b.marker || `BLK_${idx + 1}`,
+      duration_planned_s: Number(b.duracion_s || 0),
+      jitter_s: b.jitter_applied_s ?? '',
+      key_pressed: '',
+      rt_ms: '',
+      correct: '',
+      choice_selected: '',
+      sides_swapped: b.sides_swapped ?? '',
+      answers: null,
+      started_at: new Date().toISOString(),
+    };
+    playerRunLog.trials.push(currentTrialRecord);
     $('plStepBadge').textContent = `${idx + 1} / ${playerQueue.length} · ${b.nombre}`;
     $('plCountdown').textContent = '';
     const mk = b.marker || `BLK_${idx + 1}`;
@@ -675,6 +831,7 @@
             marker: `STIM_START|${vidId}`, media_time_s: Math.round(mediaTime * 10000) / 10000,
             t_perf_ms: tPerf, t_iso: new Date().toISOString(),
           });
+          flashPhotodiode(120);
           inyectarMarkerSeguro(`STIM_START|${vidId}`);
         };
 
@@ -690,6 +847,7 @@
                 drift_ms: driftMs, t_perf_ms: Math.round(performance.now() * 100) / 100,
                 t_iso: new Date().toISOString(),
               });
+              flashPhotodiode(100);
               inyectarMarkerSeguro(fullMk);
             }
           }
@@ -772,8 +930,134 @@
       cont.style.width = '100%'; cont.style.padding = '10px';
       cont.textContent = 'Guardar respuestas y continuar';
       cont.onclick = async () => {
+        if (currentTrialRecord) {
+          currentTrialRecord.rt_ms = Math.round((performance.now() - currentStepStartPerf) * 10) / 10;
+          currentTrialRecord.answers = answers;
+        }
         playerRunLog.surveys.push({ block: b.nombre, answers, t_iso: new Date().toISOString() });
         await inyectarMarkerSeguro(`SURVEY:${mk}:${JSON.stringify(answers)}`);
+        avanzarPasoPlayer();
+      };
+      box.append(cont);
+      stage.append(box);
+      requestAnimationFrame(() => inyectarMarkerSeguro(`BLOCK_START:${mk}`));
+    } else if (b.tipo === 'choice_2afc') {
+      const swapped = !!b.sides_swapped;
+      const leftOpt = swapped ? (b.option_b || 'Marca B') : (b.option_a || 'Marca A');
+      const rightOpt = swapped ? (b.option_a || 'Marca A') : (b.option_b || 'Marca B');
+      const box = document.createElement('div');
+      box.style.width = 'min(820px, 92vw)';
+      box.style.textAlign = 'center';
+      box.innerHTML = `
+        <h2 style="margin:0 0 8px;font-size:26px;color:#f1f5f9">${escapeHtml(b.titulo || b.nombre)}</h2>
+        <p style="margin:0 0 24px;color:#94a3b8;font-size:15px">${escapeHtml(b.texto || 'Elige una opción con clic o teclas A (Izquierda) / L (Derecha)')}</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+          <button type="button" id="pl2afcLeft" style="padding:40px 24px;font-size:22px;font-weight:700;background:#18212e;color:#f8fafc;border:2px solid #334155;border-radius:8px;cursor:pointer">
+            <div style="font-size:12px;color:#60a5fa;margin-bottom:10px;font-family:monospace">[ A / ← ] IZQUIERDA</div>
+            ${escapeHtml(leftOpt)}
+          </button>
+          <button type="button" id="pl2afcRight" style="padding:40px 24px;font-size:22px;font-weight:700;background:#18212e;color:#f8fafc;border:2px solid #334155;border-radius:8px;cursor:pointer">
+            <div style="font-size:12px;color:#60a5fa;margin-bottom:10px;font-family:monospace">[ L / → ] DERECHA</div>
+            ${escapeHtml(rightOpt)}
+          </button>
+        </div>
+      `;
+      const pick = async (side, chosenLabel, keyTag) => {
+        const rtMs = Math.round((performance.now() - currentStepStartPerf) * 10) / 10;
+        if (currentTrialRecord) {
+          currentTrialRecord.key_pressed = keyTag;
+          currentTrialRecord.rt_ms = rtMs;
+          currentTrialRecord.choice_selected = chosenLabel;
+          if (b.correct_key) {
+            currentTrialRecord.correct = keyTag.toUpperCase() === String(b.correct_key).trim().toUpperCase();
+          }
+        }
+        await inyectarMarkerSeguro(`RESP|2AFC|${side}|${sanitizeId(chosenLabel, side)}|${rtMs}ms`);
+        avanzarPasoPlayer();
+      };
+      stage.append(box);
+      box.querySelector('#pl2afcLeft').onclick = () => pick('LEFT', leftOpt, 'A');
+      box.querySelector('#pl2afcRight').onclick = () => pick('RIGHT', rightOpt, 'L');
+      b._pick2afc = pick;
+      b._leftOpt = leftOpt;
+      b._rightOpt = rightOpt;
+      requestAnimationFrame(() => {
+        flashPhotodiode(120);
+        inyectarMarkerSeguro(`STIM_START|${mk}`);
+      });
+    } else if (b.tipo === 'recall_form') {
+      const box = document.createElement('div');
+      box.className = 'sam-box';
+      box.style.width = 'min(680px, 94vw)';
+      box.innerHTML = `<h2 style="margin:0 0 14px">${escapeHtml(b.titulo || b.nombre)}</h2>`;
+      const answers = {};
+      const items = Array.isArray(b.items) ? b.items : [];
+      items.forEach(it => {
+        const qDiv = document.createElement('div');
+        qDiv.style.marginBottom = '16px';
+        qDiv.innerHTML = `<div style="font-weight:600;margin-bottom:6px">${escapeHtml(it.texto)}</div>`;
+        if (it.tipo === 'texto') {
+          const ta = document.createElement('textarea');
+          ta.rows = 3;
+          ta.style.background = '#0f172a';
+          ta.style.color = '#f8fafc';
+          ta.style.border = '1px solid #334155';
+          ta.placeholder = 'Escribe tu respuesta libre aquí...';
+          ta.oninput = () => { answers[it.id] = ta.value.trim(); };
+          qDiv.append(ta);
+        } else if (it.tipo === 'slider') {
+          const row = document.createElement('div');
+          row.className = 'row';
+          const rng = document.createElement('input');
+          rng.type = 'range'; rng.min = '0'; rng.max = '100'; rng.value = '50'; rng.style.flex = '1';
+          const valLbl = document.createElement('span');
+          valLbl.className = 'mono'; valLbl.style.minWidth = '42px'; valLbl.textContent = '50';
+          answers[it.id] = 50;
+          rng.oninput = () => { valLbl.textContent = rng.value; answers[it.id] = Number(rng.value); };
+          row.append(rng, valLbl);
+          qDiv.append(row);
+        } else if (it.tipo === 'likert5' || it.tipo === 'likert7') {
+          const maxV = it.tipo === 'likert7' ? 7 : 5;
+          const sc = document.createElement('div');
+          sc.className = 'sam-scale';
+          for (let v = 1; v <= maxV; v++) {
+            const bt = document.createElement('button');
+            bt.type = 'button'; bt.className = 'sam-btn'; bt.textContent = String(v);
+            bt.onclick = () => {
+              answers[it.id] = v;
+              sc.querySelectorAll('.sam-btn').forEach(x => x.classList.toggle('selected', x === bt));
+            };
+            sc.append(bt);
+          }
+          qDiv.append(sc);
+        } else if (it.tipo === 'choice') {
+          const sc = document.createElement('div');
+          sc.className = 'sam-scale';
+          (it.opciones || ['Sí', 'No']).forEach(op => {
+            const bt = document.createElement('button');
+            bt.type = 'button'; bt.className = 'sam-btn'; bt.style.width = 'auto'; bt.style.padding = '0 14px';
+            bt.textContent = op;
+            bt.onclick = () => {
+              answers[it.id] = op;
+              sc.querySelectorAll('.sam-btn').forEach(x => x.classList.toggle('selected', x === bt));
+            };
+            sc.append(bt);
+          });
+          qDiv.append(sc);
+        }
+        box.append(qDiv);
+      });
+      const cont = document.createElement('button');
+      cont.type = 'button'; cont.className = 'btn-primary';
+      cont.style.width = '100%'; cont.style.padding = '10px';
+      cont.textContent = 'Guardar cuestionario y continuar';
+      cont.onclick = async () => {
+        if (currentTrialRecord) {
+          currentTrialRecord.rt_ms = Math.round((performance.now() - currentStepStartPerf) * 10) / 10;
+          currentTrialRecord.answers = answers;
+        }
+        playerRunLog.surveys.push({ block: b.nombre, answers, t_iso: new Date().toISOString() });
+        await inyectarMarkerSeguro(`RECALL:${mk}`);
         avanzarPasoPlayer();
       };
       box.append(cont);
@@ -802,7 +1086,7 @@
     }
 
     const dur = Number(b.duracion_s) || 0;
-    if (dur > 0 && b.tipo !== 'cuestionario') {
+    if (dur > 0 && !['cuestionario', 'recall_form'].includes(b.tipo)) {
       let rem = dur;
       $('plCountdown').textContent = `${rem.toFixed(0)} s`;
       playerTickInt = setInterval(() => {
@@ -841,14 +1125,17 @@
     playerRunLog.finished_at = new Date().toISOString();
     playerRunLog.aborted = aborted;
     playerRunLog.xdf_file = recordedFile;
-    try { await api('api/experiments/run-log', 'POST', JSON.stringify(playerRunLog)); } catch {}
+    let runSaveRes = null;
+    try { runSaveRes = await (await api('api/experiments/run-log', 'POST', JSON.stringify(playerRunLog))).json(); } catch {}
+    const trialsCsvUrl = runSaveRes?.trials_csv_url || '';
 
     const stage = $('plStage');
     stage.innerHTML = `
       <div class="sam-box" style="text-align:center">
         <h2 style="margin:0 0 8px">${aborted ? 'Experimento detenido' : 'Experimento completado'}</h2>
-        <p class="muted">${recordedFile ? `Grabación XDF guardada: <code>${escapeHtml(recordedFile)}</code>` : 'Registro de ejecución y encuestas guardado (sin streams LSL activos durante esta prueba).'}</p>
-        <div class="row" style="justify-content:center;margin-top:18px">
+        <p class="muted">${recordedFile ? `Grabación XDF guardada: <code>${escapeHtml(recordedFile)}</code>` : 'Registro de ensayos, RT y encuestas guardado.'}</p>
+        <div class="row" style="justify-content:center;flex-wrap:wrap;margin-top:18px">
+          ${trialsCsvUrl ? `<a class="btn" href="${escapeHtml(trialsCsvUrl)}" download style="padding:9px 16px">Descargar Log CSV (PsychoPy)</a>` : ''}
           ${recordedFile ? '<button type="button" id="plEegNowBtn" class="btn-primary" style="padding:9px 16px">Abrir en Análisis EEG</button>' : ''}
           ${recordedFile ? '<button type="button" id="plAnalyzeNowBtn" style="padding:9px 16px">Abrir en Resultados</button>' : ''}
           <button type="button" id="plCloseBtn" style="padding:9px 16px">Volver al Diseñador</button>
@@ -877,11 +1164,44 @@
 
   document.addEventListener('keydown', e => {
     if (!playerActive) return;
-    if (e.key === 'Escape') { e.preventDefault(); finalizarExperimento(true); }
-    else if (e.key === ' ') {
-      const cur = playerQueue[playerIdx];
-      if (cur && cur.tipo !== 'cuestionario' && cur.tipo !== 'washout' && cur.avanzar_tecla !== false) {
+    if (e.key === 'Escape') { e.preventDefault(); finalizarExperimento(true); return; }
+    const cur = playerQueue[playerIdx];
+    if (!cur) return;
+
+    // Atajos de teclado para Comparación 2AFC (A / ArrowLeft = Izq, L / ArrowRight = Der)
+    if (cur.tipo === 'choice_2afc' && cur._pick2afc) {
+      const k = e.key.toLowerCase();
+      if (k === 'a' || e.key === 'ArrowLeft') { e.preventDefault(); cur._pick2afc('LEFT', cur._leftOpt, 'A'); return; }
+      if (k === 'l' || e.key === 'ArrowRight') { e.preventDefault(); cur._pick2afc('RIGHT', cur._rightOpt, 'L'); return; }
+    }
+
+    // Captura de Teclas Permitidas + RT en ms (estilo PsychoPy)
+    if (cur.allowed_keys && !['cuestionario', 'recall_form', 'washout'].includes(cur.tipo)) {
+      const allowed = String(cur.allowed_keys).split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      const pressed = e.key.toLowerCase();
+      if (allowed.includes(pressed)) {
         e.preventDefault();
+        const rtMs = Math.round((performance.now() - currentStepStartPerf) * 10) / 10;
+        if (currentTrialRecord) {
+          currentTrialRecord.key_pressed = e.key.toUpperCase();
+          currentTrialRecord.rt_ms = rtMs;
+          if (cur.correct_key) {
+            currentTrialRecord.correct = pressed === String(cur.correct_key).trim().toLowerCase();
+          }
+        }
+        inyectarMarkerSeguro(`RESP|${e.key.toUpperCase()}|${rtMs}ms`);
+        avanzarPasoPlayer();
+        return;
+      }
+    }
+
+    if (e.key === ' ') {
+      if (!['cuestionario', 'recall_form', 'choice_2afc', 'washout'].includes(cur.tipo) && cur.avanzar_tecla !== false) {
+        e.preventDefault();
+        if (currentTrialRecord && !currentTrialRecord.rt_ms) {
+          currentTrialRecord.key_pressed = 'SPACE';
+          currentTrialRecord.rt_ms = Math.round((performance.now() - currentStepStartPerf) * 10) / 10;
+        }
         avanzarPasoPlayer();
       }
     }

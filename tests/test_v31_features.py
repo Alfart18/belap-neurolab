@@ -739,6 +739,59 @@ class TestV33GroupGrandAverageAndFixationLocked(unittest.TestCase):
             self.assertGreater(ring_r["bvp"]["phasic_hr"]["n_events"], 0)
             self.assertGreater(len(ring_r["eda"]["density"]["bins_s"]), 0)
 
+    def test_v34_psychopy_conditions_csv_jitter_2afc_and_trial_log(self):
+        from backend.experiments import ExperimentManager, construir_cola_ejecucion, importar_condiciones_csv
+
+        csv_txt = (
+            "nombre,tipo,duracion_s,marker,marca,condicion,jitter_min_s,jitter_max_s,allowed_keys,correct_key,option_a,option_b\n"
+            "Fijacion 1,baseline,2,FIX_1,,,1.5,2.5,,,,\n"
+            "Marca A vs B,choice_2afc,0,CMP_AB,IncaKola,Emocional,,,A L,A,Inca Kola,Kola Real\n"
+        )
+        blocks = importar_condiciones_csv(csv_txt)
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[0]["jitter_min_s"], 1.5)
+        self.assertEqual(blocks[0]["jitter_max_s"], 2.5)
+        self.assertIn("marca=IncaKola", blocks[1]["marker"])
+        self.assertEqual(blocks[1]["option_a"], "Inca Kola")
+
+        exp = {
+            "id": "psy_demo",
+            "nombre": "Demo PsychoPy",
+            "photodiode_enabled": True,
+            "photodiode_corner": "bottom-right",
+            "bloques": blocks,
+        }
+        q = construir_cola_ejecucion(exp, participant_id="P002", rng_seed=42)
+        self.assertGreaterEqual(q[0]["duracion_s"], 1.5)
+        self.assertLessEqual(q[0]["duracion_s"], 2.5)
+        self.assertIn("sides_swapped", q[1])
+
+        with tempfile.TemporaryDirectory(prefix="belap_v34_psy_") as td:
+            mgr = ExperimentManager(td)
+            saved = mgr.save_experiment(exp)
+            self.assertTrue(saved["photodiode_enabled"])
+            self.assertEqual(saved["photodiode_corner"], "bottom-right")
+
+            run_res = mgr.save_run_log({
+                "participant": "P002",
+                "experiment_id": "psy_demo",
+                "experiment_name": "Demo PsychoPy",
+                "xdf_file": "sub-P002.xdf",
+                "trials": [
+                    {
+                        "trial_idx": 1, "block_id": "csv_1", "block_type": "choice_2afc",
+                        "nombre": "Marca A vs B", "marker": "CMP_AB", "jitter_s": 1.85,
+                        "key_pressed": "A", "rt_ms": 642.5, "correct": True, "choice_selected": "Inca Kola",
+                    }
+                ],
+                "surveys": [],
+            })
+            csv_path = mgr.runs_dir / run_res["trials_csv"]
+            self.assertTrue(csv_path.is_file())
+            txt = csv_path.read_text(encoding="utf-8-sig")
+            self.assertIn("642.5", txt)
+            self.assertIn("Inca Kola", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,8 @@
   let scopeLightMode = false;
   let scopePaused = false;
   let pollInFlight = false;
+  let lastPollWall = performance.now();
+  let scopeRafId = null;
 
   let scopeW = 640;
   let scopeH = 540;
@@ -550,8 +552,12 @@
     }
 
     // Modo Barrido Clínico: cada muestra ocupa su slot fijo [0..nWin-1] en el eje 0..winSec
+    // Interpolación suave del cursor blanco a 60 FPS entre polls (sin pausas ni tirones)
+    const elapsedPollS = scopePaused ? 0 : Math.min(0.09, Math.max(0, (performance.now() - lastPollWall) / 1000.0));
+    const smoothTotal = visTotal + elapsedPollS * fs;
     const firstGlobal = visTotal - len;
-    const cursorSlot = (((visTotal - 1) % nWin) + nWin) % nWin;
+    const cursorSlotF = (((smoothTotal - 1) % nWin) + nWin) % nWin;
+    const cursorSlot = Math.floor(cursorSlotF);
     const gapSlots = Math.max(2, Math.round(nWin * 0.022));
     const slotVals = new Array(nWin).fill(null);
 
@@ -578,7 +584,7 @@
     }
     if (seg.length >= 2) drawSmoothTrace(seg, color, lineWidth, 0, null, null);
 
-    const cursorX = leftPad + (cursorSlot / Math.max(1, nWin - 1)) * plotW;
+    const cursorX = leftPad + (cursorSlotF / Math.max(1, nWin - 1)) * plotW;
     return { slotVals, cursorX, nWin };
   }
 
@@ -1068,6 +1074,7 @@
     try {
       const data = await (await api('api/lsl/live-waves')).json();
       latestMonitor = data;
+      lastPollWall = performance.now();
       const uids = new Set((data.monitors || []).map(m => m.stream_uid));
       window.Studio.setMonitoredUids?.(uids);
       $('stopMonitorBtn').hidden = !data.connected;
@@ -1192,6 +1199,21 @@
   $('backToDevicesBtn').onclick = () => switchView('devices');
   $('goRecordingBtn').onclick = () => switchView('recorder');
 
+  function startScopeRafLoop() {
+    if (scopeRafId) return;
+    const step = () => {
+      if (window.Studio.state.currentView !== 'checking') {
+        scopeRafId = null;
+        return;
+      }
+      if (!scopePaused && latestMonitor?.monitors?.length) {
+        drawScope();
+      }
+      scopeRafId = requestAnimationFrame(step);
+    };
+    scopeRafId = requestAnimationFrame(step);
+  }
+
   window.Studio.renderCheckingDeviceList = renderCheckingDeviceList;
   window.Studio.onEnterChecking = async () => {
     if (!wavePollTimer) {
@@ -1202,8 +1224,9 @@
         }
         const m = window.Studio.monitoredUids ? window.Studio.monitoredUids() : new Set();
         if (m.size > 0) pollLiveWaves();
-      }, 65);
+      }, 45);
     }
+    startScopeRafLoop();
     requestAnimationFrame(() => {
       brain3d?.resize();
       syncCanvasSize();
