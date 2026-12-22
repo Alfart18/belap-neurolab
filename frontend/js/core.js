@@ -37,6 +37,27 @@ function escapeHtml(s) {
 }
 window.Studio.escapeHtml = escapeHtml;
 
+function showToast(msg, type = 'info', durationMs = 3600) {
+  if (!msg) return;
+  let host = document.getElementById('belapToastHost');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'belapToastHost';
+    host.className = 'belap-toast-container';
+    document.body.appendChild(host);
+  }
+  const el = document.createElement('div');
+  el.className = `belap-toast ${type}`;
+  el.textContent = String(msg);
+  host.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 160ms ease';
+    setTimeout(() => el.remove(), 170);
+  }, durationMs);
+}
+window.Studio.toast = showToast;
+
 function setStatus(msg, isErr = false) {
   const el = $('status');
   if (el) {
@@ -49,6 +70,7 @@ function setStatus(msg, isErr = false) {
     cEl.textContent = msg;
     cEl.classList.toggle('err', isErr);
   }
+  if (isErr && msg) showToast(msg, 'err', 4500);
 }
 window.Studio.setStatus = setStatus;
 

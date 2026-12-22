@@ -8,7 +8,17 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg: #F3F5F8;
+  /* Paleta institucional UAC + Tokens base */
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --uac-navy: #0b2b5a;
+  --uac-navy-hover: #082043;
+  --uac-primary: #2880c5;
+  --uac-primary-hover: #1e73be;
+  --uac-primary-soft: #eaf3fb;
+  --uac-primary-border: #c2ddf2;
+
+  --bg: var(--background);
   --surface: #FFFFFF;
   --surface-subtle: #F8FAFC;
   --surface-hover: #EDF1F7;
@@ -16,15 +26,15 @@
   --border: #D6DCE5;
   --border-strong: #BAC4D2;
 
-  --ink: #1E293B;
+  --ink: var(--foreground);
   --ink-secondary: #475569;
   --muted: #64748B;
 
-  --primary: #0F52BA;
-  --primary-bright: #0F52BA;
-  --primary-hover: #0C4399;
-  --primary-soft: #E8F0FC;
-  --primary-border: #B6CEF4;
+  --primary: var(--uac-navy);
+  --primary-bright: var(--uac-primary);
+  --primary-hover: var(--uac-navy-hover);
+  --primary-soft: var(--uac-primary-soft);
+  --primary-border: var(--uac-primary-border);
 
   --ok: #15803D;
   --ok-bg: #DCFCE7;
@@ -54,7 +64,8 @@
   --radius: 5px;
   --radius-sm: 4px;
   --shadow-modal: 0 10px 28px rgba(15, 23, 42, 0.18);
-  --font: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-inter: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 
@@ -401,9 +412,21 @@ button, .btn {
   gap: 5px;
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
-button:hover, .btn:hover { background: var(--btn-hover); border-color: var(--muted); }
+button:hover:not(:disabled), .btn:hover {
+  background: var(--btn-hover);
+  border-color: var(--uac-primary);
+  transform: translateY(-1px);
+}
+button:active:not(:disabled), .btn:active {
+  transform: scale(0.98);
+}
 button:disabled { opacity: 0.45; cursor: not-allowed; }
+*:focus-visible {
+  outline: 2px solid #2880c5;
+  outline-offset: 2px;
+}
 
 .btn-primary {
   background: var(--primary);
@@ -443,8 +466,8 @@ input[type="text"], input[type="number"], select, textarea {
 }
 input:focus, select:focus, textarea:focus {
   outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--primary-soft);
+  border-color: #0b2b5a;
+  box-shadow: 0 0 0 3px rgba(11, 43, 90, 0.14);
 }
 input.input-invalid {
   border-color: var(--danger);
@@ -1252,4 +1275,45 @@ canvas.hm-canvas { display: block; max-width: 100%; max-height: 66vh; width: aut
 }
 
 .delta-pos { color: var(--ok); font-weight: 600; }
+
+/* ---- RENDERIZADO ANTIALIASED, CUSTOM SCROLLBAR Y TOASTS (ESTILO SONNER) ---- */
+html, body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: var(--scroll-track); border-radius: 999px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+
+.belap-toast-container {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: min(360px, 90vw);
+}
+.belap-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font: 500 12.5px var(--font);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgba(11, 43, 90, 0.14);
+  animation: belapToastIn 180ms ease-out;
+}
+.belap-toast.ok { background: #ecfdf5; color: #065f46; border-color: #6ee7b7; }
+.belap-toast.err { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
+.belap-toast.warn { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+.belap-toast.info { background: var(--uac-primary-soft, #eaf3fb); color: var(--uac-navy, #0b2b5a); border-color: var(--uac-primary-border, #c2ddf2); }
+@keyframes belapToastIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 .delta-neg { color: var(--danger); font-weight: 600; }
