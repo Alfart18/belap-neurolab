@@ -5,7 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BELAP NeuroLab Desktop</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script src="assets/tailwind.min.js"></script>
+  <script>
+    if (window.tailwind) {
+      tailwind.config = {
+        darkMode: ['selector', '[data-theme="dark"]'],
+        corePlugins: { preflight: false },
+        theme: {
+          extend: {
+            colors: {
+              uac: { navy: '#0b2b5a', primary: '#2880c5', soft: '#eaf3fb' }
+            }
+          }
+        }
+      };
+    }
+  </script>
   <link rel="stylesheet" href="css/neurolab.css">
+  <script src="assets/lucide.min.js" defer></script>
   <script src="plotly.min.js" defer></script>
 </head>
 <body>
@@ -26,15 +43,15 @@
     </div>
 
     <nav class="clinic-nav-pills" id="topNavPills" aria-label="Navegación principal">
-      <button type="button" class="nav-pill active" data-view="devices"><span class="nav-step-num">01</span>Dispositivos</button>
-      <button type="button" class="nav-pill" data-view="checking"><span class="nav-step-num">02</span>Verificación Sensores</button>
+      <button type="button" class="nav-pill active" data-view="devices"><i data-lucide="cpu" style="width:15px;height:15px"></i><span class="nav-step-num">01</span>Dispositivos</button>
+      <button type="button" class="nav-pill" data-view="checking"><i data-lucide="activity" style="width:15px;height:15px"></i><span class="nav-step-num">02</span>Verificación Sensores</button>
       <button type="button" class="nav-pill" data-view="recorder">
-        <span class="nav-step-num">03</span>Experimentos y Grabación
+        <i data-lucide="flask-conical" style="width:15px;height:15px"></i><span class="nav-step-num">03</span>Experimentos y Grabación
         <span class="live-dot" id="topRecPill" hidden title="Grabación XDF activa"></span>
       </button>
-      <button type="button" class="nav-pill" data-view="analysis"><span class="nav-step-num">04</span>Análisis y Datos</button>
-      <button type="button" class="nav-pill" data-view="settings">Configuración</button>
-      <button type="button" class="nav-pill nav-pill-subtle" data-view="simulator">Simulador</button>
+      <button type="button" class="nav-pill" data-view="analysis"><i data-lucide="bar-chart-3" style="width:15px;height:15px"></i><span class="nav-step-num">04</span>Análisis y Datos</button>
+      <button type="button" class="nav-pill" data-view="settings"><i data-lucide="settings" style="width:15px;height:15px"></i>Configuración</button>
+      <button type="button" class="nav-pill nav-pill-subtle" data-view="simulator"><i data-lucide="sparkles" style="width:15px;height:15px"></i>Simulador</button>
     </nav>
 
     <div class="clinic-brand">
@@ -79,9 +96,9 @@
             <input type="text" id="studySesIn" value="S001" placeholder="S001">
           </div>
           <div class="row" style="justify-content:flex-end;flex-wrap:wrap">
-            <button type="button" class="btn-ghost" id="toggleDemoBtn">Demográficos ▾</button>
-            <button type="button" id="studySaveBtn">Guardar sesión</button>
-            <button type="button" class="btn-primary" id="openConnectionsBtn">Comprobar conexiones</button>
+            <button type="button" class="btn-ghost" id="toggleDemoBtn"><i data-lucide="user-round" style="width:14px;height:14px"></i>Demográficos ▾</button>
+            <button type="button" id="studySaveBtn"><i data-lucide="save" style="width:14px;height:14px"></i>Guardar sesión</button>
+            <button type="button" class="btn-primary" id="openConnectionsBtn"><i data-lucide="wifi" style="width:14px;height:14px"></i>Comprobar conexiones</button>
           </div>
         </div>
 

@@ -30,6 +30,10 @@ const AppState = {
 window.Studio.state = AppState;
 window.Studio.$ = $;
 
+document.addEventListener('DOMContentLoaded', () => {
+  try { window.lucide?.createIcons?.(); } catch {}
+});
+
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, m => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
